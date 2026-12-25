@@ -9,7 +9,11 @@ private final class Desk {
     var home: URL { box.root.appendingPathComponent("home") }
     var bundle: URL { box.root.appendingPathComponent("代码 目录/build/Vermilion.app") }
     var app: URL { box.root.appendingPathComponent("Applications/Vermilion.app") }
-    var setup: Setup { Setup(home: home, bundle: bundle, app: app, processes: { self.programs }) }
+    var setup: Setup {
+        var setup = Setup(home: home, bundle: bundle, app: app, processes: { self.programs })
+        setup.pause = 50_000
+        return setup
+    }
 
     static let files = [".claude.json", ".claude/settings.json", ".gemini/config/mcp_config.json", ".gemini/antigravity-cli/settings.json"]
     static let skills = [".claude/skills/vermilion-review", ".gemini/config/skills/vermilion-review"]
@@ -153,19 +157,64 @@ private final class Desk {
         #expect(!FileManager.default.fileExists(atPath: desk.app.path))
     }
 
-    @Test func waitsForRunningPrograms() throws {
+    @Test func onlyAnOpenAppHasToQuit() throws {
         let desk = try Desk()
-        for (command, name) in [("claude --resume", "Claude Code"), ("/Users/a/.local/bin/agy", "AGY"),
-                                ("/Users/a/.local/share/claude/versions/2.1.358 -c", "Claude Code"),
-                                ("/Users/a/Library/Application Support/Claude/claude-code/2.1.0/claude.app/Contents/MacOS/claude", "Claude 桌面应用里的 Claude Code"),
-                                ("\(desk.app.path)/Contents/MacOS/Vermilion", "朱批")] {
-            desk.programs = "    1 /sbin/launchd\n   77 \(command)\n"
-            #expect(try desk.setup.running(CLITool.allCases, connecting: true).map(\.name) == [name])
-            #expect(throws: VermilionError.self) { try desk.setup.connect(CLITool.allCases) }
-            #expect(desk.snapshot().isEmpty)
+        desk.programs = "  77 \(desk.app.path)/Contents/MacOS/Vermilion\n"
+        #expect(throws: VermilionError.self) { try desk.setup.connect(CLITool.allCases) }
+        #expect(desk.snapshot().isEmpty)
+
+        // 会话开着没关系，它们启动的服务也没关系。
+        desk.programs = "  77 claude --resume\n 78 agy\n 79 \(desk.app.path)/Contents/Helpers/vermilion mcp\n"
+        _ = try desk.setup.connect(CLITool.allCases)
+        desk.programs += " 80 \(desk.app.path)/Contents/MacOS/Vermilion\n"
+        _ = try desk.setup.connect(CLITool.allCases)      // 不用换应用时，开着也行
+        _ = try desk.setup.disconnect(CLITool.allCases)
+    }
+
+    @Test func keepsTheOldAppWhileSessionsUseIt() throws {
+        let desk = try Desk()
+        try desk.write("Applications/Zhupi.app/Contents/Info.plist", "local.zhupi.app")
+        let old = desk.app.deletingLastPathComponent().appendingPathComponent("Zhupi.app").path
+        desk.programs = " 5 \(old)/Contents/Helpers/zhupi mcp\n"
+        #expect(try desk.setup.connect([.claude]).last!.contains("先留着"))
+        #expect(FileManager.default.fileExists(atPath: old))
+    }
+
+    @Test func waitsForClaudesLock() throws {
+        let desk = try Desk()
+        let file = try desk.put(".claude.json", "{}"), lock = file + ".lock"
+        try FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: false)
+        let held = desk
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+            try? held.put(".claude.json", #"{"它刚写的": 1}"#)
+            rmdir(lock)
         }
-        desk.programs = " 77 /Applications/Claude.app/Contents/MacOS/Claude\n 78 vim /x/claude-code/mcp.json\n 79 agy\n"
-        _ = try desk.setup.connect([.claude])      // 只接 Claude Code，不用退 AGY
+        _ = try desk.setup.connect([.claude])
+        #expect(desk.setup.status(.claude).state == .on)
+        #expect(desk.read(".claude.json")!.contains("它刚写的"))
+        #expect(!FileManager.default.fileExists(atPath: lock))
+
+        // 崩溃留下的锁不会一直挡着。
+        try FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: false)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: lock)
+        _ = try desk.setup.disconnect([.claude])
+        #expect(desk.setup.status(.claude).state == .off)
+    }
+
+    /// AGY 没有锁：它在我们读之前读了旧的，之后又写回来。
+    @Test func writesAgainWhenOverwritten() throws {
+        let desk = try Desk(), name = Desk.files[3]
+        try desk.put(name, #"{"theme": "a"}"#)
+        let held = desk
+        DispatchQueue.global().async {
+            for _ in 0..<2000 {
+                if held.read(name)?.contains("vermilion") == true { _ = try? held.put(name, #"{"theme": "b"}"#); return }
+                usleep(1000)
+            }
+        }
+        _ = try desk.setup.connect([.agy])
+        #expect(desk.setup.status(.agy).state == .on)
+        #expect(desk.read(name)!.contains(#""theme": "b""#))
     }
 
     @Test func noticesOldPartsAndUpdatesThem() throws {

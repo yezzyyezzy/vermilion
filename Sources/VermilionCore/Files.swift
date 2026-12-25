@@ -120,18 +120,25 @@ enum JSONFile {
         try writeData(encoder().encode(value), to: url)
     }
 
-    static func writeData(_ data: Data, to url: URL) throws {
+    /// isStillValid 在换上去的前一刻才问，回答 false 就不换，返回 false。
+    @discardableResult
+    static func writeData(_ data: Data, to url: URL, mode: Int = 0o600, isStillValid: () -> Bool = { true }) throws -> Bool {
         let temporary = url.deletingLastPathComponent()
             .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         guard FileManager.default.createFile(atPath: temporary.path, contents: data,
-                                             attributes: [.posixPermissions: 0o600]) else {
+                                             attributes: [.posixPermissions: mode]) else {
             throw VermilionError.system("写不了文件：\(url.path)")
+        }
+        guard isStillValid() else {
+            unlink(temporary.path)
+            return false
         }
         guard rename(temporary.path, url.path) == 0 else {
             let reason = String(cString: strerror(errno))
             unlink(temporary.path)
             throw VermilionError.system("写不了文件 \(url.path)：\(reason)")
         }
+        return true
     }
 
     /// 不存在、不完整、字段不对都当作没有。

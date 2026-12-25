@@ -185,13 +185,10 @@ func setup(_ arguments: [String]) throws {
         return
     }
     let connecting = action != "disconnect"
-    while true {
-        let running = try setup.running(action == "app" ? [] : tools, connecting: connecting)
-        if running.isEmpty { break }
-        print(action == "app" ? "朱批还开着，请先退出：" : "这些程序还开着。它们会自己改写配置，同时改容易互相覆盖，请先退出：")
-        for program in running { print("  \(program.name)（进程 \(program.pid)）\(program.command.prefix(90))") }
-        guard isatty(STDIN_FILENO) != 0 else { fail("退出它们以后再运行一次。", code: 1) }
-        print("退出以后按回车继续，不想继续就按 Control-C：", terminator: "")
+    // 命令行工具不用退出。只有要换掉的那份朱批开着时才等。
+    while try connecting && setup.appIsOpen() {
+        guard isatty(STDIN_FILENO) != 0 else { fail("「应用程序」里的朱批还开着，退出它再运行一次。", code: 1) }
+        print("「应用程序」里的朱批还开着。退出它以后按回车继续，不想继续就按 Control-C：", terminator: "")
         fflush(stdout)
         guard readLine() != nil else { fail("已取消，什么都没改。", code: 130) }
     }
@@ -201,7 +198,8 @@ func setup(_ arguments: [String]) throws {
     }
     for line in try connecting ? setup.connect(tools) : setup.disconnect(tools) { print("  " + line) }
     if connecting {
-        print("\n接好了。打开 \(tools.map(\.command).joined(separator: " 或 "))，输入 /mcp，看到 vermilion 已连接就行。")
+        print("\n接好了。新开一个 \(tools.map(\.command).joined(separator: " 或 "))，输入 /mcp，看到 vermilion 已连接就行。")
+        print("已经开着的会话不受影响，重新打开后才能用朱批。")
     } else {
         print("\n已撤销。应用还在 \(setup.app.path)，不想要就拖进废纸篓。")
         print("批注记录还在 ~/Library/Application Support/Vermilion，要不要删由你决定。")

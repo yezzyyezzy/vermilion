@@ -66,10 +66,8 @@ final class SetupModel: ObservableObject {
         done = nil
         let setup = Self.setup()
         do {
-            let running = try setup.running(tools, connecting: connecting)
-            guard running.isEmpty else {
-                let list = running.map { "\($0.name)（进程 \($0.pid)）" }.joined(separator: "、")
-                problem = "请先退出 \(list)，再点一次。它们会自己改写配置，同时改容易互相覆盖。"
+            guard try !connecting || !setup.appIsOpen() else {
+                problem = "「应用程序」里的朱批也开着，退出那一份再点一次。"
                 return
             }
             guard confirm(tools, connecting, try setup.plan(tools)) else { return }
@@ -86,7 +84,7 @@ final class SetupModel: ObservableObject {
             switch result {
             case .success:
                 let names = tools.map(\.command).joined(separator: " 或 ")
-                done = connecting ? "接好了。打开 \(names)，输入 /mcp，看到 vermilion 已连接就行。" : "已撤销。应用和批注记录都还在。"
+                done = connecting ? "接好了。新开一个 \(names)，输入 /mcp，看到 vermilion 已连接就行。已经开着的会话不受影响，重新打开后才能用朱批。" : "已撤销，新开的会话不会再连朱批。应用和批注记录都还在。"
             case .failure(let error): problem = "\(error)"
             }
             update()
