@@ -1,5 +1,5 @@
 // 把矢量稿渲染成 Resources/AppIcon.iconset 里的十张 PNG。只在改图标时运行，需要 Playwright 和 Chromium：
-//   node design/icon/render.js
+//   node design/icon/render.cjs
 // 编译应用不需要它：build-app.sh 用系统自带的 iconutil 把这十张 PNG 合成 .icns。
 const { chromium } = require('playwright');
 const fs = require('fs');
