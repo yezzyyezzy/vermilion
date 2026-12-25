@@ -9,6 +9,7 @@
     bash scripts/build-app.sh
     bash scripts/try.sh          # 不用账号，由脚本假装 AI 修改
     bash scripts/try-claude.sh   # 用真的 Claude Code，只对这一次有效，不改 ~/.claude
+    bash scripts/try-agy.sh      # 用真的 AGY，同样只对这一次有效，不改 ~/.gemini 里的设置
 
 `zhupi` 命令在 `build/Zhupi.app/Contents/Helpers/zhupi`，不带参数运行会显示用法。
 会话和批注存在 `~/Library/Application Support/Zhupi/sessions`。
@@ -19,6 +20,7 @@
 - `Sources/zhupi`：命令行
 - `Sources/ZhupiApp`：界面。不能用 `@State`：macOS 27 SDK 里它是宏，只装 Command Line Tools 时编译不了
 - `integrations/claude-code`：给 Claude Code 的技能和服务配置
+- `integrations/agy`：给 AGY 的技能、服务配置和许可
 - `web-src`：编辑器（ProseMirror）、划线和批注卡片。`parse.js` 和 `serialize.js` 负责读写 Markdown，没改的行原样保留。改完运行 `npm ci && npm run build`，生成 `Resources/web/renderer.bundle.js`
 - `Sources/zhupi-harness`、`Tests/web`：在 Linux 上用真的 WebKit 跑整条流程，说明在 `Tests/web/run.py` 开头
 

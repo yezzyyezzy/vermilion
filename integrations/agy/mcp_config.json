@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "zhupi": {
+      "command": "/Applications/Zhupi.app/Contents/Helpers/zhupi",
+      "args": ["mcp"],
+      "timeoutSeconds": 86400,
+      "tools": { "request_review": { "eager": true }, "get_review": { "eager": true } }
+    }
+  }
+}
