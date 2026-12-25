@@ -1,6 +1,6 @@
 # AGY 正式接入清单
 
-**还没有执行，等用户同意。** 做完以后，在任何文件夹里运行 `agy` 都能送审，不再需要 `try-agy.sh`。
+**用户已同意，由 `scripts/install.sh` 和 `scripts/uninstall.sh` 执行。** 做完以后，在任何文件夹里运行 `agy` 都能送审，不再需要 `try-agy.sh`。
 
 ## 要改什么
 
