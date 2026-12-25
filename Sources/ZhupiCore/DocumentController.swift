@@ -1,0 +1,133 @@
+import Foundation
+
+/// 要在网页里执行的 `zhupi.<function>(argument)`。
+public struct WebCall: Equatable, Sendable {
+    public let function: String
+    public let argument: String
+}
+
+/// review 可以批注和改字；watch 看着对方改，正文锁住；edit 只能改字；read 什么都不能动。
+public enum DocumentMode: String, Codable, Sendable { case review, watch, edit, read }
+
+/// 一份打开的文件：读文件、和网页对话、把批注交给 Review。不碰任何界面，所以在 Linux 上也能测。
+public final class DocumentController {
+    public let path: String
+    /// nil 表示从「打开…」进来的，只阅读。
+    public let review: Review?
+    public internal(set) var mode: DocumentMode
+    /// 上一轮用户看过的内容。有它就标出之后改了哪里。
+    public internal(set) var baseline: String?
+    public private(set) var headings: [Heading] = []
+    /// 网页已经排好版，可以批注了。
+    public var isRendered: Bool { renderedGeneration != nil }
+
+    private static var lastGeneration = 0
+    private var loaded: (file: MarkdownFile, generation: Int)?
+    private var renderedGeneration: Int?
+    private var stamp: String?
+    private var version = 0
+    private var peekStamp: String?
+    private var peekHash: String?
+
+    public init(path: String, review: Review?) {
+        self.path = path
+        self.review = review
+        mode = review == nil ? .read : .review
+    }
+
+    /// 没在显示的文件也要知道它有没有被改。只看一眼内容，不排版。
+    func contentChanged() -> Bool {
+        let now = MarkdownFile.stamp(path)
+        guard now != nil, now != peekStamp else { return false }
+        peekStamp = now
+        guard let hash = try? MarkdownFile.load(path).contentHash, hash != peekHash else { return false }
+        defer { peekHash = hash }
+        return peekHash != nil
+    }
+
+    /// 读文件并让网页排版。内容没变时返回 nil；force 用于网页重新启动之后。
+    public func load(force: Bool = false) throws -> WebCall? {
+        let now = MarkdownFile.stamp(path)
+        if !force, loaded != nil, now != nil, now == stamp { return nil }
+        let file = try MarkdownFile.load(path)
+        stamp = now
+        if !force, loaded?.file.contentHash == file.contentHash { return nil }
+        DocumentController.lastGeneration += 1
+        loaded = (file, DocumentController.lastGeneration)
+
+        struct Payload: Encodable { let docId: String, generation: Int, mode: DocumentMode, markdown: String, baseline: String? }
+        return try call("load", Payload(docId: path, generation: DocumentController.lastGeneration, mode: mode,
+                                        markdown: file.text, baseline: baseline == file.text ? nil : baseline))
+    }
+
+    /// 处理网页消息。返回值不是 nil 时，要交给网页执行。
+    public func handle(_ message: WebMessage) throws -> WebCall? {
+        switch message {
+        case .rendered(let generation, let text, let blocks, let headings):
+            guard let loaded, generation == loaded.generation else { return nil }
+            guard let rendered = RenderedText(text: text, blocks: blocks, source: loaded.file.text) else {
+                throw ZhupiError.system("排版结果和文件对不上，暂时不能批注")
+            }
+            self.headings = headings
+            renderedGeneration = generation
+            version = 0
+            try review?.show(rendered, contentHash: loaded.file.contentHash)
+        case .edited(let generation, let version, let markdown, let text, let blocks, let headings, let positions):
+            guard let review, mode == .review || mode == .edit, let file = loaded?.file else { return nil }
+            do {
+                // 文件已经重新加载过，这份改动是在旧内容上做的。
+                guard generation == loaded?.generation else { throw ZhupiError.changedOnDisk(path) }
+                let saved = try MarkdownFile.save(markdown, to: path, expectedHash: file.contentHash)
+                loaded = (saved, generation)
+                stamp = MarkdownFile.stamp(path)
+                review.markEdited()
+            } catch {
+                let kept = try review.keepUnsaved(markdown)
+                throw ZhupiError.system("\(error)。你刚改的内容另存在 \(kept)")
+            }
+            guard let rendered = RenderedText(text: text, blocks: blocks, source: markdown) else {
+                throw ZhupiError.system("排版结果和文件对不上，暂时不能批注")
+            }
+            self.headings = headings
+            self.version = version
+            try review.show(rendered, contentHash: loaded!.file.contentHash, positions: positions)
+        case .save(let generation, let id, let start, let end, let kind, let text, let isDraft):
+            guard let review, mode == .review, generation == renderedGeneration else { return nil }
+            if let id {
+                try review.update(id: id, kind: kind, text: text, isDraft: isDraft)
+            } else {
+                try review.add(start: start, end: end, kind: kind, text: text, isDraft: isDraft)
+            }
+        case .compose(let generation, let id, let start, let end, let kind, let text):
+            guard let review, mode == .review, generation == renderedGeneration else { return nil }
+            try review.compose(id: id, start: start, end: end, kind: kind, text: text)
+            return nil
+        case .remove(let id):
+            guard mode == .review else { return nil }
+            try review?.remove(id: id)
+        case .ready, .openLink, .loadImage:
+            return nil
+        }
+        return try items()
+    }
+
+    private func items() throws -> WebCall? {
+        struct Item: Encodable {
+            let id: String, kind: AnnotationKind, text: String, quote: String, prefix: String
+            let start: Int, end: Int, isDraft: Bool, orphaned: Bool
+            let createdAt: Double?   // 毫秒
+        }
+        struct Payload: Encodable { let version: Int, items: [Item] }
+        guard let review else { return nil }
+        return try call("setItems", Payload(version: version, items: review.items.map {
+            Item(id: $0.annotation.id, kind: $0.annotation.kind, text: $0.annotation.replacement ?? $0.annotation.body,
+                 quote: $0.annotation.quote, prefix: $0.annotation.prefix, start: $0.start, end: $0.end, isDraft: $0.isDraft,
+                 orphaned: $0.annotation.orphaned,
+                 createdAt: $0.createdAt.map { ($0.timeIntervalSince1970 * 1000).rounded() })
+        }))
+    }
+
+    private func call<T: Encodable>(_ function: String, _ value: T) throws -> WebCall {
+        WebCall(function: function, argument: String(decoding: try JSONEncoder().encode(value), as: UTF8.self))
+    }
+}

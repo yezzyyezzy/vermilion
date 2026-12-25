@@ -1,0 +1,576 @@
+#!/usr/bin/python3.12
+"""端到端测试：真的 WebKit、真的鼠标键盘、真的 zhupi 命令和 ZhupiCore，只有 SwiftUI 外壳是替身。
+
+  swift build && xvfb-run -s "-screen 0 1280x900x24" /usr/bin/python3.12 Tests/web/run.py [截图目录]
+
+需要 Linux、gir1.2-webkit2-4.1、python3-gi、xdotool、fonts-noto-cjk。
+"""
+import json, mimetypes, os, shutil, subprocess, sys, tempfile, time, urllib.parse
+import gi
+gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0"); gi.require_version("WebKit2", "4.1")
+from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BIN = os.path.join(ROOT, ".build/debug")
+SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
+WORK = tempfile.mkdtemp(prefix="zhupi-web-")
+ENV = dict(os.environ, ZHUPI_HOME=WORK + "/home", ZHUPI_OPEN=WORK + "/open.sh")
+open(WORK + "/open.sh", "w").write('#!/bin/sh\nfor last; do :; done\necho "$last" >> "%s/opened"\n' % WORK)
+os.chmod(WORK + "/open.sh", 0o755)
+
+
+class App:
+    def __init__(self, width=1180):
+        self.core = subprocess.Popen([BIN + "/zhupi-harness"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=ENV, text=True)
+        self.log, self.errors, self.doc = [], [], None
+        context = WebKit2.WebContext.new_ephemeral()
+        context.register_uri_scheme("zhupi-app", self.serve)
+        manager = WebKit2.UserContentManager()
+        manager.register_script_message_handler("zhupi")
+        manager.connect("script-message-received::zhupi", self.on_message)
+        self.view = WebKit2.WebView(web_context=context, user_content_manager=manager)
+        self.view.get_settings().set_enable_write_console_messages_to_stdout(True)
+        self.window = Gtk.Window(type=Gtk.WindowType.POPUP)
+        self.window.set_default_size(width, 860)
+        self.window.add(self.view)
+        self.window.show_all()
+        self.window.move(0, 0)
+        self.view.grab_focus()
+        self.session = None
+
+    def serve(self, request):
+        uri = urllib.parse.urlparse(request.get_uri())
+        if uri.netloc == "web":
+            path = os.path.join(ROOT, "Resources/web", os.path.basename(uri.path))
+        else:
+            path = os.path.join(os.path.dirname(self.doc), urllib.parse.parse_qs(uri.query)["p"][0])
+        if not os.path.isfile(path):
+            request.finish_error(GLib.Error("not found")); return
+        data = open(path, "rb").read()
+        request.finish(Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data)), len(data),
+                       mimetypes.guess_type(path)[0] or "application/octet-stream")
+
+    def on_message(self, _, result):
+        text = result.get_js_value().to_string()
+        message = json.loads(text)
+        self.log.append(message)
+        self.send({"open": self.session} if message["type"] == "ready" else {"message": text})
+
+    def send(self, command):
+        self.core.stdin.write(json.dumps(command) + "\n"); self.core.stdin.flush()
+        reply = json.loads(self.core.stdout.readline())
+        if "error" in reply: self.errors.append(reply["error"])
+        if "function" in reply:
+            self.js("zhupi.%s(%s)" % (reply["function"], json.dumps(reply["argument"])), wait=False)
+
+    def start(self, session, doc):
+        self.session, self.doc = session, doc
+        self.view.load_uri("zhupi-app://web/index.html")
+        self.until(lambda: any(m["type"] == "rendered" for m in self.log), "排版")
+        self.pump(.3)
+
+    def pump(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            while Gtk.events_pending(): Gtk.main_iteration()
+            time.sleep(.005)
+
+    def until(self, check, what, limit=10):
+        end = time.time() + limit
+        while not check():
+            if time.time() > end: raise AssertionError("等不到：" + what)
+            self.pump(.02)
+
+    def js(self, code, wait=True):
+        box = []
+        def done(view, result):
+            try: box.append(json.loads(view.evaluate_javascript_finish(result).to_string()))
+            except Exception as e: box.append(e)
+        if not wait:
+            self.view.evaluate_javascript(code, -1, None, None, None, None); return
+        self.view.evaluate_javascript("JSON.stringify((() => { %s })() ?? null)" % code, -1, None, None, None, done)
+        self.until(lambda: box, code[:80])
+        if isinstance(box[0], Exception): raise box[0]
+        return box[0]
+
+    def rect(self, quote, nth=0):
+        """某段文字在窗口里的首尾坐标。"""
+        return self.js("""
+            const w = document.createTreeWalker(document.getElementById('doc'), NodeFilter.SHOW_TEXT);
+            const nodes = []; let all = '';
+            for (let n = w.nextNode(); n; n = w.nextNode()) { nodes.push([n, all.length]); all += n.data; }
+            let i = -1; for (let k = 0; k <= %d; k++) i = all.indexOf(%s, i + 1);
+            if (i < 0) return null;
+            const j = i + %d, r = document.createRange();
+            const [n1, o1] = nodes.findLast(([, o]) => o <= i), [n2, o2] = nodes.findLast(([, o]) => o < j);
+            r.setStart(n1, i - o1); r.setEnd(n2, j - o2);
+            const y = r.getBoundingClientRect().top;
+            if (y > innerHeight - 200 || y < 60) scrollBy(0, y - 300);
+            const q = [...r.getClientRects()], a = q[0], b = q[q.length - 1];
+            return [a.left, (a.top + a.bottom) / 2, b.right, (b.top + b.bottom) / 2];
+            """ % (nth, json.dumps(quote), len(quote.encode("utf-16-le")) // 2))
+
+    def x(self, *args):
+        subprocess.run(["xdotool", *map(str, args)], check=True); self.pump(.06)
+
+    def drag(self, start, end=None, nth=0):
+        a = self.rect(start, nth); b = self.rect(end) if end else a
+        if end: a = self.rect(start, nth)
+        self.x("mousemove", int(a[0]) + 1, int(a[1])); self.x("mousedown", 1)
+        self.x("mousemove", int((a[0] + b[2]) / 2), int((a[1] + b[3]) / 2)); self.x("mousemove", int(b[2]), int(b[3]))
+        self.x("mouseup", 1); self.pump(.15)
+
+    def click(self, selector):
+        p = self.js("const r = [...document.querySelectorAll(%s)].pop().getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]" % json.dumps(selector))
+        self.x("mousemove", int(p[0]), int(p[1])); self.x("click", 1); self.pump(.15)
+
+    def type(self, text): self.x("type", "--delay", 15, text); self.pump(.1)
+
+    def note(self, text): self.click("#tools [data-kind=comment]"); self.type(text)
+
+    def commit(self): self.send({"messages": self.js("return zhupi.commit()")})
+
+    def draft(self): return json.load(open("%s/home/sessions/%s/draft.json" % (WORK, self.session)))
+
+    def shot(self, name):
+        if not SHOTS: return
+        os.makedirs(SHOTS, exist_ok=True); self.pump(.2)
+        w = self.window.get_window()
+        Gdk.pixbuf_get_from_window(w, 0, 0, w.get_width(), w.get_height()).savev("%s/%s.png" % (SHOTS, name), "png", [], [])
+
+    def close(self):
+        self.window.destroy(); self.core.stdin.close(); self.core.wait()
+
+
+def begin(name, text=None, more=(), previous=None):
+    path = os.path.join(WORK, name)
+    if previous: pass
+    elif text is None: shutil.copy(os.path.join(ROOT, "samples/示例报告.md"), path)
+    else: open(path, "w").write(text)
+    before = len(open(WORK + "/opened").readlines()) if os.path.exists(WORK + "/opened") else 0
+    cli = subprocess.Popen([BIN + "/zhupi", "review", path, *more, "--note", "请重点看第三节", *(["--previous", previous] if previous else [])], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    while not os.path.exists(WORK + "/opened") or len(open(WORK + "/opened").readlines()) <= before: time.sleep(.02)
+    return path, cli, open(WORK + "/opened").readlines()[-1].strip().rsplit("/", 1)[1]
+
+
+def line_of(path, needle): return next(i for i, l in enumerate(open(path), 1) if needle in l)
+
+
+def test_round_trip():
+    """M1 的通过标准：命令行等着，批三处，点完成，终端打印正确的行号和文字。"""
+    path, cli, session = begin("report.md")
+    app = App(); app.start(session, path)
+    app.shot("1-打开")
+
+    app.drag("成本大约会下降")
+    assert app.js("return !document.getElementById('tools').hidden"), "没有出现工具条"
+    app.shot("2-选中")
+    app.note("give numbers")
+    assert app.js("return document.querySelector('#composer textarea').value") == "give numbers"
+    app.shot("3-写批注")
+    app.click("#composer .save")
+    app.drag("一次迁完"); app.click("#tools [data-kind=replace]"); app.x("key", "ctrl+a"); app.type("big bang"); app.click("#composer .save")
+    app.drag("new = {t.id: t.hash"); app.click("#tools [data-kind=delete]")
+    app.until(lambda: len(app.js("return [...document.querySelectorAll('.card')].map(c => c.dataset.id)")) == 3, "三张卡片")
+    app.x("mousemove", 5, 5)
+    app.shot("4-三条批注")
+    assert app.js("return [...document.querySelectorAll('.card')].map(c => c.dataset.id)") == ["a2", "a1", "a3"]
+    assert cli.poll() is None, "命令行提前退出了"
+    app.send({"finish": "changes_requested", "comment": "整体可以"})
+    out = cli.communicate(timeout=5)[0]
+    print(out)
+    assert cli.returncode == 0
+    assert "需要修改（3 条批注）" in out and "总体意见：整体可以" in out
+    assert "[a2] 第 %d 行 · 替换\n原文：一次迁完\n替换为：big bang" % line_of(path, "一次迁完") in out
+    assert "[a1] 第 %d 行 · 意见\n原文：成本大约会下降\n批注：give numbers" % line_of(path, "成本大约") in out
+    assert "[a3] 第 %d 行 · 删除\n原文：new = {t.id: t.hash" % line_of(path, "new = ") in out
+    assert not app.errors, app.errors
+    app.close()
+
+
+TRICKY = """---
+a: 1
+b: 2
+---
+# 标题
+
+重复的句子。重复的句子。
+
+重复的句子。
+
+- 一级
+  - 二级 **加粗** 文字
+  - [ ] 任务项
+
+  松散段落
+> 引用里的话
+> 第二行
+
+| 左 | 右 |
+|---|--:|
+| 单元格 `code` | 42 |
+
+中文 English 🎉 混排 *强调* 与 *italic*
+
+<script>window.pwned = 1</script> [坏链接](javascript:alert(1)) <img src=x onerror="window.pwned=1">
+
+```js
+const a = 1;
+
+const b = 2;
+```
+
+    缩进代码
+
+![本地](pic.svg) ![外面](https://example.com/x.png) ![没有](../no.png)
+
+第一行
+接着第二行  
+硬换行
+
+见 report.md 和 https://example.com/page
+"""
+
+
+def test_line_numbers():
+    """每个文字块的行号都和源码对得上。"""
+    path, cli, session = begin("tricky.md", TRICKY)
+    open(WORK + "/pic.svg", "w").write('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')
+    app = App(); app.start(session, path)
+    r = [m for m in app.log if m["type"] == "rendered"][-1]
+    units = r["text"].encode("utf-16-le")
+    blocks = [(units[b["start"] * 2:b["end"] * 2].decode("utf-16-le"), b["startLine"], b["endLine"]) for b in r["blocks"]]
+    for b in blocks: print("  ", b)
+    lines = TRICKY.split("\n")
+    def check(text, first, last=None):
+        want = (lines.index(first) + 1, lines.index(last or first) + 1)
+        assert (text, *want) in blocks, (text, want)
+    assert blocks[0] == ("a: 1\nb: 2", 1, 4), blocks[0]
+    check("标题", "# 标题")
+    check("一级", "- 一级"); check("二级 加粗 文字", "  - 二级 **加粗** 文字"); check("任务项", "  - [ ] 任务项")
+    check("松散段落", "  松散段落")
+    check("引用里的话\n第二行", "> 引用里的话", "> 第二行")
+    check("右", "| 左 | 右 |"); check("单元格 code", "| 单元格 `code` | 42 |"); check("42", "| 单元格 `code` | 42 |")
+    check("中文 English 🎉 混排 强调 与 italic", "中文 English 🎉 混排 *强调* 与 *italic*")
+    check("const a = 1;\n\nconst b = 2;", "```js", "```")
+    check("第一行\n接着第二行\n硬换行", "第一行", "硬换行")
+    assert app.js("return window.pwned ?? null") is None
+    assert app.js("return document.querySelectorAll('#doc script, #doc [onerror], #doc a[href^=javascript]').length") == 0
+    assert app.js("return [...document.querySelectorAll('#doc a')].map(a => a.dataset.href)") == ["https://example.com/page"]
+    assert app.js("return document.querySelectorAll('em .cjk, em.cjk, .cjk em').length") == 1
+    app.until(lambda: app.js("return document.querySelector('.image img')?.naturalWidth") == 40, "本地图片")
+    texts = app.js("return [...document.querySelectorAll('.placeholder')].map(p => p.textContent)")
+    assert texts == ["网络图片：外面 加载", "图片打不开：没有"], texts
+    assert app.js("return document.querySelector('td.right') !== null")
+    app.shot("5-杂项")
+
+    # 同一段里重复的句子，第二处；第二行代码
+    app.drag("重复的句子", nth=1); app.note("second"); app.click("#composer .save")
+    app.drag(" b "); app.note("code"); app.click("#composer .save")
+    got = {i["annotation"]["body"]: i["annotation"] for i in app.draft()["items"]}
+    assert got["second"]["prefix"].endswith("重复的句子。"), got["second"]
+    assert got["code"]["startLine"] == got["code"]["endLine"] == lines.index("const b = 2;") + 1
+    # 跨段落
+    app.drag("重复的句子", "二级 "); app.note("cross"); app.click("#composer .save")
+    cross = [i["annotation"] for i in app.draft()["items"] if i["annotation"]["body"] == "cross"][0]
+    assert (cross["startLine"], cross["endLine"]) == (7, 12), cross
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
+def test_drafts_and_file_change():
+    path, cli, session = begin("change.md")
+    app = App(); app.start(session, path)
+    app.drag("成本大约会下降"); app.note("keep me"); app.click("#composer .save")
+    app.drag("历史工单"); app.note("half"); app.pump(.6)
+    assert app.draft()["composing"]["item"]["annotation"]["body"] == "half", "没有边写边存"
+    app.x("key", "Escape")
+    app.until(lambda: len(app.draft()["items"]) == 2, "Esc 存草稿")
+    assert app.draft()["items"][1]["isDraft"] and app.draft().get("composing") is None
+
+    # 正在写的时候文件被改：写了一半的字留下，位置跟着走，改没了的那条进「原文已变」
+    app.drag("费用不含"); app.note("typing")
+    text = open(path).read().replace("## 一、背景", "## 新的一节\n\n插进来的一段。\n\n## 一、背景").replace("**成本大约会下降**", "**费用会减少**")
+    open(path, "w").write(text)
+    app.send({"poll": True})
+    app.until(lambda: len(app.draft()["items"]) == 3 and app.draft()["items"][0]["annotation"]["orphaned"], "重新定位")
+    items = {i["annotation"]["body"]: i for i in app.draft()["items"]}
+    assert items["half"]["annotation"]["startLine"] == line_of(path, "历史工单")
+    assert items["typing"]["isDraft"] and items["typing"]["annotation"]["startLine"] == line_of(path, "费用不含")
+    app.pump(.3)
+    assert app.js("return document.querySelector('.orphans')?.textContent") == "原文已变，找不到位置"
+    app.js("scrollTo(0, 0)"); app.shot("6-原文已变")
+
+    # 点划线激活卡片；编辑；移除；复制
+    r = app.rect("历史工单"); app.x("mousemove", int(r[0]) + 10, int(r[1])); app.x("click", 1); app.pump(.1)
+    assert app.js("return document.querySelector('.card.active .text')?.textContent") == "half"
+    app.click(".card.active .actions button:first-child"); app.x("key", "End"); app.type(" done"); app.click("#composer .save")
+    app.until(lambda: any(i["annotation"]["body"] == "half done" and not i["isDraft"] for i in app.draft()["items"]), "编辑")
+    app.click(".card.active .actions button:last-child")
+    app.until(lambda: len(app.draft()["items"]) == 2, "移除")
+    app.drag("插进来的一段"); app.x("key", "ctrl+c"); app.pump(.2)
+    clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text()
+    assert clip == "插进来的一段", clip
+    assert not app.errors, app.errors
+
+    # 正在写时直接点完成
+    app.drag("插进来的一段"); app.note("last")
+    app.commit()
+    assert app.draft()["items"][-1]["annotation"]["body"] == "last"
+    app.close()
+    cli.send_signal(2); assert cli.wait(5) == 130
+    assert json.load(open("%s/home/sessions/%s/waiter.json" % (WORK, session)))["waiting"] is False
+
+
+def test_like_claude_docs():
+    """回车保存、⇧回车换行、方向键在卡片间走、长批注折叠、隐藏批注、⌘⌥M。"""
+    path, cli, session = begin("keys.md")
+    app = App(); app.start(session, path)
+    app.drag("一次迁完"); app.note("one"); app.x("key", "shift+Return"); app.type("two"); app.x("key", "Return")
+    app.until(lambda: app.js("return document.querySelector('.card .text')?.textContent") == "one\ntwo", "回车保存")
+    app.drag("成本大约会下降"); app.js("zhupi.comment()")
+    assert app.js("return document.querySelector('#composer') !== null"), "⌘⌥M 没有打开输入框"
+    app.js("document.querySelector('#composer textarea').value = Array(30).fill('line').join('\\n')"); app.type("x"); app.x("key", "Return")
+    app.until(lambda: len(app.js("return [...document.querySelectorAll('.card')]")) == 2, "第二条")
+    assert app.js("return document.querySelectorAll('.card.long').length") == 1
+    tall = app.js("return document.querySelector('.card.long').offsetHeight")
+    app.shot("8-长批注")
+    app.js("document.querySelector('.card').focus()"); app.x("key", "Down")
+    assert app.js("return document.activeElement.dataset.id") == "a2"
+    assert app.js("return document.querySelector('.card.active').offsetHeight") > tall, "激活后没有展开"
+    app.x("key", "Up"); app.x("key", "Return"); app.pump(.1)
+    assert app.js("return document.querySelector('#composer textarea').value") == "one\ntwo"
+    app.type("!"); app.x("key", "Return")
+    app.until(lambda: app.draft()["items"][0]["annotation"]["body"].endswith("!"), "键盘编辑")
+    app.js("zhupi.toggleComments()")
+    assert app.js("return document.querySelector('.card').offsetHeight + document.querySelectorAll('.mark').length") == 0
+    app.js("zhupi.step(1)")
+    assert app.js("return document.querySelector('.card').offsetHeight") > 0
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
+def test_edit():
+    """直接改正文：存盘只动那一行，批注跟着走，撤销，格式，表格，文件冲突不丢字。"""
+    source = open(os.path.join(ROOT, "samples/示例报告.md")).read()
+    path, cli, session = begin("edit.md")
+    os.chmod(path, 0o640)
+    open(path, "w", newline="").write(source.replace("\n", "\r\n"))
+    app = App(); app.start(session, path)
+    read = lambda: open(path, newline="").read()
+    def changed():
+        old, new = source.split("\n"), read().split("\r\n")
+        return [(i, b) for i, (a, b) in enumerate(zip(old, new), 1) if a != b] if len(old) == len(new) else (len(old), len(new))
+    app.pump(1); assert changed() == [], "没改就写了文件"
+
+    app.drag("成本大约会下降"); app.note("n"); app.click("#composer .save")
+    r = app.rect("成本大约会下降"); app.x("mousemove", int(r[0]) + 1, int(r[1])); app.x("click", 1)
+    app.x("key", "Home"); app.type("ABC ")
+    app.until(lambda: "ABC " in read(), "存盘"); app.pump(.2)
+    diff = changed(); print("  ", diff)
+    assert len(diff) == 1 and diff[0][1].startswith("ABC ") and "\n" not in read().replace("\r\n", "")
+    assert os.stat(path).st_mode & 0o777 == 0o640
+    a = app.draft()["items"][0]["annotation"]
+    assert a["quote"] == "成本大约会下降" and a["startLine"] == diff[0][0] and "ABC" in a["prefix"], a
+    assert app.js("return [...document.querySelectorAll('.mark')].map(m => m.textContent).join('')") == "成本大约会下降"
+    app.shot("10-编辑")
+
+    for _ in range(4): app.x("key", "ctrl+z")
+    app.until(lambda: changed() == [], "撤销")
+    app.drag("历史工单"); app.shot("11-工具条"); app.click("#tools [data-mark=strong]")
+    app.until(lambda: "**历史工单**" in read(), "加粗")
+    r = app.rect("团队的要求"); app.x("mousemove", int(r[0]), int(r[1])); app.x("click", 1)   # 先取消选中
+    app.drag("历史工单"); app.type("WORD");               # 选中后打字是改正文
+    app.until(lambda: "**WORD**" in read(), "替换选中的字")
+    assert len(app.draft()["items"]) == 1
+
+    # 改完马上批注：没等自动存盘，位置也对
+    app.drag("一次迁完"); app.type("XY"); app.x("key", "shift+Left", "shift+Left"); app.js("zhupi.comment()"); app.type("quick"); app.x("key", "Return")
+    app.until(lambda: len(app.draft()["items"]) == 2, "改完就批注")
+    a = [i["annotation"] for i in app.draft()["items"] if i["annotation"]["body"] == "quick"][0]
+    assert a["quote"] == "XY" and a["startLine"] == line_of(path, "XY"), a
+    assert not app.errors, app.errors
+
+    # 用户打字时文件在别处被改：不覆盖，另存一份，再载入新内容
+    app.drag("WORD"); app.type("MINE")
+    theirs = read().replace("一、背景", "一、别人改的"); open(path, "w", newline="").write(theirs)
+    app.send({"poll": True})
+    app.until(lambda: app.errors, "冲突提示"); app.pump(.3)
+    assert read() == theirs, "覆盖了别人的改动"
+    kept = app.errors.pop().rsplit(" ", 1)[1]
+    assert "MINE" in open(kept).read() and not app.errors
+    assert app.js("return document.getElementById('doc').textContent.includes('别人改的')")
+
+    app.drag("别人改的"); app.type("END"); app.commit()     # 直接点完成也不丢
+    assert "一、END" in read()
+    app.send({"finish": "approved", "comment": ""})
+    out = cli.communicate(timeout=5)[0]; print(out)
+    assert "改" in out and not app.errors, app.errors
+    app.close()
+
+
+def test_edit_structure():
+    """列表、标题、任务框、表格、代码、中文输入。"""
+    path, cli, session = begin("s.md", "para\n\n- [ ] todo\n- two\n\n| a | b |\n|---|---|\n| c | dd |\n\n```js\nlet x\n```\n\nlast\n")
+    app = App(); app.start(session, path)
+    read = lambda: open(path).read()
+    def at(text, key="End"):
+        r = app.rect(text); app.x("mousemove", int(r[0]) + 2, int(r[1])); app.x("click", 1); app.x("key", key)
+    app.click(".box")
+    app.until(lambda: "- [x] todo" in read(), "勾任务框")
+    at("two"); app.x("key", "Return"); app.type("three"); app.x("key", "Tab"); app.commit()
+    assert "- two\n  - three\n" in read(), read()
+    at("dd"); app.x("key", "Return"); app.x("key", "Tab"); app.type("e|f"); app.x("key", "Tab"); app.type("g"); app.commit()
+    assert "| c | dd |\n| e\\|f | g |\n" in read(), read()
+    at("let x"); app.x("key", "Return"); app.type("y"); app.commit()
+    assert "```js\nlet x\ny\n```" in read(), read()
+    at("last"); app.x("key", "Return"); app.type("## head"); app.x("key", "Return"); app.type("a*b_c"); app.commit()
+    print(read())
+    assert read().startswith("para\n\n- [x] todo\n- two\n") and "last\n\n## head\n\na*b_c\n" in read()
+    # 工具条：标题、列表、链接、目录
+    app.drag("para"); app.click("[data-menu=style]"); app.click("[data-block='2']")
+    assert app.js("return document.getElementById('style').textContent") == "标题 2"
+    app.click("[data-menu=link]"); app.type("https://e.com/x"); app.shot("12-链接"); app.x("key", "Return"); app.commit()
+    assert read().startswith("## [para](https://e.com/x)\n"), read()
+    app.drag("last"); app.click("[data-menu=list]"); app.shot("13-菜单"); app.click("[data-block=ordered_list]"); app.commit()
+    assert "\n1. last\n" in read(), read()
+    app.click("[data-menu=list]"); app.click("[data-block=bullet_list]"); app.commit(); assert "\n- last\n" in read(), read()
+    app.click("[data-menu=list]"); app.click("[data-block=bullet_list]"); app.commit(); assert "\n\nlast\n" in read(), read()
+    assert app.js("return [...document.querySelectorAll('#outline span')].map(s => s.textContent)") == ["para", "head"]
+    # 从表格外拖到表格里再删，表格不能坏
+    app.drag("three", "e|f"); app.x("key", "BackSpace"); app.commit()
+    assert "|---|---|" in read() or "a | b" not in read(), read()
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
+def test_look():
+    """和 Claude Docs 的截图对照用。"""
+    path, cli, session = begin("look.md")
+    app = App(width=1023); app.start(session, path)
+    app.drag("成本大约会下降"); app.note("give numbers"); app.x("key", "Return")
+    app.drag("费用不含"); app.note("right below the previous one"); app.x("key", "Return")
+    app.drag("一次迁完"); app.click("#tools [data-kind=replace]"); app.type("big bang"); app.x("key", "Return")
+    app.drag("超过 30 分钟的故障"); app.shot("20-对照")
+    app.x("mousemove", 12, 430); app.pump(.2); app.shot("21-目录")
+    app.drag("一条都不能丢"); app.note("w"); app.shot("22-写")
+    app.view.get_settings(); Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True); app.pump(.5); app.shot("23-深色")
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
+def test_watch_revision():
+    """点完成后页面留着，文件一变就刷新、标出改动、不乱滚；再送审时原地接上。"""
+    path, cli, session = begin("watch.md")
+    app = App(); app.start(session, path)
+    read = lambda: open(path).read()
+    def write(text): open(path, "w").write(text); app.send({"poll": True}); app.pump(.4)
+    shown = lambda: app.js("return document.getElementById('doc').textContent")
+    app.drag("成本大约会下降"); app.note("give numbers"); app.x("key", "Return")
+    app.send({"finish": "changes_requested", "comment": ""}); app.pump(.4)
+    assert "give numbers" in cli.communicate(timeout=5)[0]
+    assert "客服系统迁移评估" in shown() and app.js("return document.querySelectorAll('.card').length") == 1
+    app.shot("30-送回后")
+
+    # 锁住：打字、批注都不行，但会说明原因
+    r = app.rect("具体取决于用量"); app.x("mousemove", int(r[0]) + 5, int(r[1])); app.x("click", 1); app.x("key", "z"); app.pump(1)
+    assert "zz" not in read() and app.js("return document.getElementById('news').textContent").startswith("正文锁住了")
+    app.drag("具体取决于用量"); assert app.js("return document.getElementById('tools').hidden")
+    assert app.js("return document.querySelectorAll('.actions button').length") == 0
+
+    # 对方在上面插一段、改一句：正在看的地方不动，改动标出来
+    r = app.rect("具体取决于用量")
+    before = app.js("return [...document.querySelectorAll('#doc p')].find(p => p.textContent.startsWith('采用新方案后')).getBoundingClientRect().top")
+    write(read().replace("## 一、背景", "## 新的一节\n\n插进来的一段。\n\n## 一、背景"))
+    after = app.js("return [...document.querySelectorAll('#doc p')].find(p => p.textContent.startsWith('采用新方案后')).getBoundingClientRect().top")
+    assert abs(after - before) < 2, (before, after)
+    assert app.js("return document.getElementById('news').textContent") == "↑ 上面刚改了 2 处"
+    app.shot("31-上面改了")
+    write(read().replace("**成本大约会下降**", "**成本会下降约 21%**").replace("> 费用不含一次性的迁移工时。\n\n", ""))
+    assert app.js("return [...document.querySelectorAll('.added')].map(e => e.textContent).join('')") == "约 21%"
+    assert app.js("return document.querySelectorAll('.gone').length") == 1 and app.js("return document.querySelector('.cut-here').title") == "删掉了：大约"
+    assert app.js("return document.querySelectorAll('.changed').length") == 3
+    assert app.js("return document.querySelector('.card .done').textContent") == "原文已改"
+    app.shot("32-改动标记")
+    app.js("scrollTo(0, 0)"); app.pump(.2)
+    write(read().replace("一次迁完", "一次全部迁完"))
+    app.click("#news"); app.pump(2)
+    top = app.js("return document.querySelector('.fresh').getBoundingClientRect().top"); assert 0 < top < 860, top
+
+    # 自己改：解锁后能打字，不能批注
+    app.send({"unlock": True}); app.pump(.4)
+    app.drag("一次全部迁完"); assert app.js("return document.querySelector('#tools [data-kind=comment]').offsetWidth") == 0
+    app.type("MINE"); app.shot("35-自己改"); app.pump(1.2); assert "MINE" in read(), read()
+
+    # 对方再次送审：同一个页面，位置不变，改动还标着，批注重新开始
+    path, cli, session = begin("watch.md", previous=session)
+    y = app.js("return scrollY"); app.session = session; app.send({"open": session}); app.pump(.5)
+    assert abs(app.js("return scrollY") - y) < 2 and app.js("return document.querySelectorAll('.card').length") == 0
+    assert app.js("return document.querySelectorAll('.changed').length") >= 3
+    app.drag("具体取决于用量"); app.note("second"); app.x("key", "Return")
+    app.until(lambda: len(app.draft()["items"]) == 1, "第二轮批注"); app.shot("33-第二轮")
+    app.send({"finish": "approved", "comment": ""}); assert "通过" in cli.communicate(timeout=5)[0]
+    assert not app.errors, app.errors
+    app.close()
+
+
+def test_several_files():
+    """一次审两份：来回切换，批注和位置都在，一起送回。"""
+    other = os.path.join(WORK, "second.md"); open(other, "w").write("# second\n\n" + "\n\n".join("para %d" % i for i in range(60)) + "\n")
+    path, cli, session = begin("first.md", more=[other])
+    app = App(); app.start(session, path)
+    app.drag("成本大约会下降"); app.note("one"); app.x("key", "Return"); app.pump(.3)
+    y = app.js("return scrollY"); assert y > 0
+    app.commit(); app.send({"file": 1}); app.pump(.4)
+    assert app.js("return [scrollY, document.querySelectorAll('.card').length]") == [0, 0]
+    app.drag("para 3"); app.note("two"); app.x("key", "Return"); app.pump(.2)
+    app.commit(); app.send({"file": 0}); app.pump(.4)
+    assert app.js("return scrollY") == y and app.js("return document.querySelector('.card .text').textContent") == "one"
+    app.send({"finish": "changes_requested", "comment": ""})
+    out = cli.communicate(timeout=5)[0]; print(out)
+    assert "== 文件 2/2：" + other in out and "[a1] 第 30 行" in out and "[b1] 第 9 行" in out
+    assert not app.errors, app.errors
+    app.close()
+
+
+def test_narrow():
+    path, cli, session = begin("narrow.md")
+    app = App(width=700); app.start(session, path)
+    app.drag("成本大约会下降"); app.note("note"); app.shot("7-窄窗口"); app.click("#composer .save")
+    r = app.rect("成本大约会下降"); app.x("mousemove", int(r[0]) + 10, int(r[1])); app.x("click", 1); app.pump(.2)
+    box = app.js("const r = document.querySelector('.card.active').getBoundingClientRect(); return [r.top, r.left, r.right]")
+    app.shot("9-窄窗口记号")
+    app.click(".pin"); assert app.js("return document.querySelector('.card.active')") is None
+    app.click(".pin"); assert app.js("return document.querySelector('.card.active') !== null")
+    assert 0 < box[0] - r[1] < 60 and box[1] >= 0 and box[2] <= 700, (box, r)
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
+def test_one_megabyte():
+    sample = open(os.path.join(ROOT, "samples/示例报告.md")).read().split("---\n", 2)[2]
+    path, cli, session = begin("big.md", sample * (1024 * 1024 // len(sample.encode()) + 1))
+    app = App(); began = time.time(); app.start(session, path)
+    opened = time.time() - began - .3
+    app.drag("成本大约会下降", nth=300); app.note("x"); app.type("y"); began = time.time(); app.type("z"); typed = time.time() - began
+    app.click("#composer .save"); assert app.draft()["items"][0]["annotation"]["startLine"] > 10000
+    r = app.rect("成本大约会下降", 301); app.x("mousemove", int(r[0]) + 5, int(r[1])); app.x("click", 1); app.type("a")
+    began = time.time(); app.type("b"); edited = time.time() - began
+    app.until(lambda: "ab" in open(path).read().split("---\n")[-1], "存盘")
+    print("1 MB：打开 %.1f 秒，批注打一个字 %.2f 秒，正文打一个字 %.2f 秒，%d 块" % (opened, typed, edited, len(app.log[1]["blocks"])))
+    assert opened < 10 and typed < 1 and edited < 1
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
+failed = 0
+only = os.environ.get("ONLY")
+try:
+    for name, test in [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and (not only or only in n)]:
+        try: test(); print("✓", name)
+        except Exception as e:
+            failed += 1; import traceback; traceback.print_exc(); print("✗", name)
+finally:
+    shutil.rmtree(WORK, ignore_errors=True)
+sys.stdout.flush()
+os._exit(1 if failed else 0)

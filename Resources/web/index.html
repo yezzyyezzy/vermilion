@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src zhupi-app:; style-src zhupi-app:; img-src zhupi-app: data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width">
+<title>朱批</title>
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<div id="page">
+  <article id="doc"></article>
+  <aside id="margin" aria-label="批注"></aside>
+</div>
+<button id="plus" type="button" title="批注这一段" aria-label="批注这一段" hidden>+</button>
+<div id="tools" role="toolbar" aria-label="编辑和批注" hidden>
+  <button type="button" data-menu="style" title="段落样式" aria-expanded="false"><span id="style">正文</span><svg class="down" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg></button>
+  <button type="button" data-mark="strong" title="加粗（⌘B）" aria-label="加粗"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 3h4.5a3 3 0 0 1 0 6H5zM5 9h5.2a3 3 0 0 1 0 6H5z"/></svg></button>
+  <button type="button" data-mark="em" title="强调（⌘I）" aria-label="强调"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M8 3h5M5 15h5M11 3L7 15"/></svg></button>
+  <button type="button" data-mark="strike" title="删除线（⇧⌘X）" aria-label="删除线"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h12M13 5.5C12.5 4 11 3 9 3S5.3 4 5.3 5.8M5 12.5C5.5 14 7 15 9 15s4-1 4-3"/></svg></button>
+  <button type="button" data-mark="code" title="代码（⌘E）" aria-label="代码"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 3C4.5 3 5.5 8 3 9c2.5 1 1.5 6 3.5 6M11.5 3c2 0 1 5 3.5 6-2.5 1-1.5 6-3.5 6"/></svg></button>
+  <i></i>
+  <button type="button" data-menu="list" title="列表和引用" aria-label="列表和引用" aria-expanded="false"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M7 4.5h8M7 9h8M7 13.5h8M3 4.5h.01M3 9h.01M3 13.5h.01"/></svg><svg class="down" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3"/></svg></button>
+  <button type="button" data-menu="link" title="链接" aria-label="链接" aria-expanded="false"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M7.5 10.5l3-3M8 5.5l1.7-1.7a3.2 3.2 0 0 1 4.5 4.5L12.5 10M10 12.5l-1.7 1.7a3.2 3.2 0 0 1-4.5-4.5L5.5 8"/></svg></button>
+  <i></i>
+  <button type="button" data-kind="replace" title="建议改成别的文字">替换</button>
+  <button type="button" data-kind="delete" title="建议删掉">删除</button>
+  <button type="button" data-kind="comment" title="批注（⌘⌥M）" aria-label="批注"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5a6.5 6.5 0 1 1-3.2 12.2L2.5 15.5l.8-3.3A6.5 6.5 0 0 1 9 2.5z"/></svg></button>
+  <div class="menu" id="menu-style" hidden>
+    <button type="button" data-block="paragraph">正文</button>
+    <button type="button" data-block="1">标题 1</button>
+    <button type="button" data-block="2">标题 2</button>
+    <button type="button" data-block="3">标题 3</button>
+    <button type="button" data-block="4">标题 4</button>
+  </div>
+  <div class="menu" id="menu-list" hidden>
+    <button type="button" data-block="bullet_list">项目列表</button>
+    <button type="button" data-block="ordered_list">编号列表</button>
+    <button type="button" data-block="blockquote">引用</button>
+  </div>
+  <div class="menu" id="menu-link" hidden><input id="href" type="text" placeholder="粘贴链接，回车确认" aria-label="链接地址"></div>
+</div>
+<button id="news" type="button" hidden></button>
+<nav id="outline" aria-label="目录"></nav>
+<script src="renderer.bundle.js"></script>
+</body>
+</html>

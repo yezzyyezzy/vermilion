@@ -1,0 +1,84 @@
+// 比较两版正文：先按文字块对齐，再在改过的块里找出增删的字。
+
+const key = ({ node }) => `${node.type.name}|${node.attrs.level ?? ""}|${node.attrs.info ?? ""}|${node.content.toString()}`;
+const words = (text) => text.match(/\p{Script=Han}|[\p{L}\p{N}_]+|\s+|[^]/gu) ?? [];
+const LIMIT = 4e6;   // 逐格比较的上限，再大就只按有没有出现过来判断
+
+/** 返回 match：b 的每一项对应 a 的第几项，没有就是 -1。顺序一致。 */
+function align(a, b) {
+  const match = new Int32Array(b.length).fill(-1);
+  let head = 0, tail = 0;
+  while (head < Math.min(a.length, b.length) && a[head] === b[head]) { match[head] = head; head++; }
+  while (tail < Math.min(a.length, b.length) - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) {
+    tail++;
+    match[b.length - tail] = a.length - tail;
+  }
+  const n = a.length - head - tail, m = b.length - head - tail;
+  if (!n || !m) return match;
+  if (n * m > LIMIT) {
+    const at = new Map();
+    for (let i = n - 1; i >= 0; i--) at.set(a[head + i], head + i);
+    let last = head - 1;
+    for (let j = head; j < head + m; j++) {
+      const i = at.get(b[j]) ?? -1;
+      if (i > last) match[j] = last = i;
+    }
+    return match;
+  }
+  const width = m + 1, best = new Uint16Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      best[i * width + j] = a[head + i] === b[head + j] ? best[(i + 1) * width + j + 1] + 1
+        : Math.max(best[(i + 1) * width + j], best[i * width + j + 1]);
+    }
+  }
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (a[head + i] === b[head + j]) match[head + j++] = head + i++;
+    else if (best[(i + 1) * width + j] >= best[i * width + j + 1]) i++;
+    else j++;
+  }
+  return match;
+}
+
+/** 块内增删：added 是新文字里的范围，removed 是在新文字的哪个位置删了什么。差得太多返回 null，当成整块重写。 */
+function within(before, after) {
+  const a = words(before), b = words(after), match = align(a, b);
+  const added = [], removed = [];
+  let i = 0, at = 0, kept = 0;
+  const cut = (to) => { if (to > i) removed.push({ at, text: a.slice(i, to).join("") }); };
+  b.forEach((word, j) => {
+    if (match[j] >= 0) { cut(match[j]); i = match[j] + 1; kept += word.trim().length; }
+    else if (added.length && added[added.length - 1][1] === at) added[added.length - 1][1] += word.length;
+    else added.push([at, at + word.length]);
+    at += word.length;
+  });
+  cut(a.length);
+  return kept < Math.max(before.length, after.length) * 0.3 ? null : { added, removed };
+}
+
+/**
+ * 比较两个 TextMap。
+ * match：新的每一块对应旧的第几块；changed：改过或新加的块；gone：整块删掉的，before 是它后面那一块。
+ */
+export function compare(before, after) {
+  const match = align(before.blocks.map(key), after.blocks.map(key));
+  const changed = [], gone = [];
+  const slice = (map, i) => map.text.slice(map.blocks[i].start, map.blocks[i].end);
+  let last = 0;   // 旧的还没处理的第一块
+  for (let j = 0; j <= after.blocks.length;) {
+    let end = j;
+    while (end < after.blocks.length && match[end] < 0) end++;
+    const until = end < after.blocks.length ? match[end] : before.blocks.length;
+    // 两边都没对上的一段，挨个配对，多出来的算新加或删掉。
+    for (; j < end; j++) {
+      const old = last < until && before.blocks[last].node.type === after.blocks[j].node.type ? last++ : -1;
+      changed.push({ index: j, old, ...(old >= 0 && within(slice(before, old), slice(after, j))) });
+    }
+    const lost = [];
+    while (last < until) lost.push(slice(before, last++));
+    if (lost.some((t) => t.trim())) gone.push({ before: end, text: lost.join("\n").trim() });
+    last = until + 1;
+    j = end + 1;
+  }
+  return { match, changed, gone };
+}

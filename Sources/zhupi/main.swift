@@ -1,0 +1,176 @@
+import Foundation
+import ZhupiCore
+
+let usage = """
+用法：
+  zhupi review <文件>... [--note 文字] [--previous 会话ID] [--replies 回应.json] [--wait 秒] [--json]
+  zhupi result <会话ID 或文件> [--json]
+  zhupi open <文件>
+  zhupi mcp
+
+review  打开朱批请用户审阅，一直等到有结论。可以写几份文件，一起审
+result  立即取回某次审阅的结果
+open    只打开阅读，不等待
+mcp     作为 MCP 服务运行，由 Claude Code 等工具启动，不用手动运行
+
+退出码：0 有结论，1 运行错误，2 参数错误，3 还没有结论
+"""
+
+func fail(_ message: String, code: Int32) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(code)
+}
+
+/// 选项带值的写在 valued 里，其余当作开关。
+func parse(_ arguments: [String], valued: Set<String>, flags: Set<String>) -> (positional: [String], options: [String: String]) {
+    var positional: [String] = [], options: [String: String] = [:]
+    var index = 0, optionsEnded = false
+    while index < arguments.count {
+        let argument = arguments[index]
+        index += 1
+        if optionsEnded || !argument.hasPrefix("--") {
+            positional.append(argument)
+        } else if argument == "--" {
+            optionsEnded = true
+        } else if flags.contains(argument) {
+            options[argument] = ""
+        } else if valued.contains(argument) {
+            guard index < arguments.count else { fail("\(argument) 后面缺少内容", code: 2) }
+            options[argument] = arguments[index]
+            index += 1
+        } else {
+            fail("不认识的选项：\(argument)\n\n\(usage)", code: 2)
+        }
+    }
+    guard !positional.isEmpty else { fail(usage, code: 2) }
+    return (positional, options)
+}
+
+func output(_ result: ReviewResult, _ session: Session, json: Bool) throws {
+    if json {
+        FileHandle.standardOutput.write(try Data(contentsOf: session.resultURL) + Data("\n".utf8))
+    } else {
+        print(ResultText.format(result, resultPath: session.resultURL.path))
+    }
+}
+
+/// 命令行程序在应用包里时，打开的就是它所在的那一份应用，不会误开别处的旧版本。
+func openInApp(_ target: String) throws {
+    let process = Process()
+    let helper = Bundle.main.executableURL?.resolvingSymlinksInPath()
+    let bundle = helper?.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let environment = ProcessInfo.processInfo.environment
+    process.executableURL = URL(fileURLWithPath: environment["ZHUPI_OPEN"] ?? "/usr/bin/open")
+    if let bundle, bundle.pathExtension == "app" {
+        process.arguments = ["-a", bundle.path, target]
+    } else {
+        process.arguments = ["-b", "local.zhupi.app", target]
+    }
+    process.standardOutput = FileHandle.standardError
+    do { try process.run() } catch { throw ZhupiError.system("打不开朱批：\(error.localizedDescription)") }
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { throw ZhupiError.system("打不开朱批，open 的退出码是 \(process.terminationStatus)") }
+}
+
+func loadReplies(_ path: String) throws -> [Reply] {
+    let data: Data
+    do { data = try Data(contentsOf: URL(fileURLWithPath: path)) } catch { throw ZhupiError.fileNotFound(path) }
+    do { return try JSONDecoder().decode([Reply].self, from: data) } catch {
+        fail("回应文件的格式不对：\(path)", code: 2)
+    }
+}
+
+// 信号处理里只改一个标记，等待循环看到后再收尾。
+var interrupted: sig_atomic_t = 0
+signal(SIGINT) { _ in interrupted = 1 }
+signal(SIGTERM) { _ in interrupted = 1 }
+signal(SIGHUP) { _ in interrupted = 1 }
+
+func review(_ arguments: [String]) throws {
+    let (files, options) = parse(arguments, valued: ["--note", "--previous", "--replies", "--wait"], flags: ["--json"])
+    var timeout: TimeInterval?
+    if let raw = options["--wait"] {
+        guard let seconds = TimeInterval(raw), seconds >= 0, seconds.isFinite else { fail("--wait 要写秒数", code: 2) }
+        timeout = seconds
+    }
+    let store = SessionStore.standard()
+    let session = try store.open(paths: files, client: "zhupi", note: options["--note"],
+                                 previousSessionId: options["--previous"],
+                                 replies: options["--replies"].map(loadReplies) ?? [])
+    // 先写心跳再打开应用，应用一出来就知道有人在等。
+    try store.heartbeat(session, waiting: true)
+    do { try openInApp(SessionLink.url(sessionID: session.id).absoluteString) } catch {
+        try? store.heartbeat(session, waiting: false)
+        throw error
+    }
+    FileHandle.standardError.write(Data("已打开朱批，等你批完。按 Control-C 停止等待，批注会保留。\n".utf8))
+
+    switch try ReviewWait.run(session, store: store, timeout: timeout, isCancelled: { interrupted != 0 }) {
+    case .finished(let result): try output(result, session, json: options["--json"] != nil)
+    case .timedOut:
+        print("用户还在审阅\n会话：\(session.id)")
+        exit(3)
+    case .cancelled: fail("已停止等待，批注会保留。\n会话：\(session.id)", code: 130)
+    }
+}
+
+func mcp() {
+    signal(SIGPIPE, SIG_IGN)
+    let server = MCPServer(store: .standard(),
+                           openSession: { try openInApp(SessionLink.url(sessionID: $0.id).absoluteString) },
+                           write: { try? FileHandle.standardOutput.write(contentsOf: $0) })
+    // readLine 会一直卡在读上，所以信号另找线程处理：写好「已断开」再退出。
+    let sources = [SIGINT, SIGTERM, SIGHUP].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+        source.setEventHandler { server.shutDown(); exit(0) }
+        source.resume()
+        return source
+    }
+    withExtendedLifetime(sources) {
+        while let line = readLine() { server.receive(line: line) }
+        server.shutDown()
+    }
+}
+
+func result(_ arguments: [String]) throws {
+    let (targets, options) = parse(arguments, valued: [], flags: ["--json"])
+    guard targets.count == 1, let target = targets.first else { fail(usage, code: 2) }
+    let store = SessionStore.standard()
+    let session: Session
+    if SessionStore.normalizedID(target) != nil {
+        session = try store.session(id: target)
+    } else {
+        guard let found = store.latest(path: try resolveRealPath(target)) else { throw ZhupiError.sessionNotFound(target) }
+        session = found
+    }
+    guard let result = store.result(session) else {
+        print("用户还在审阅\n会话：\(session.id)")
+        exit(3)
+    }
+    try output(result, session, json: options["--json"] != nil)
+}
+
+func open(_ arguments: [String]) throws {
+    let (files, _) = parse(arguments, valued: [], flags: [])
+    guard files.count == 1, let file = files.first else { fail(usage, code: 2) }
+    let path = try resolveRealPath(file)
+    _ = try MarkdownFile.load(path)
+    try openInApp(path)
+}
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+do {
+    switch arguments.first {
+    case "review": try review(Array(arguments.dropFirst()))
+    case "result": try result(Array(arguments.dropFirst()))
+    case "open": try open(Array(arguments.dropFirst()))
+    case "mcp":
+        guard arguments.count == 1 else { fail(usage, code: 2) }
+        mcp()
+    case "help", "--help", "-h": print(usage)
+    default: fail(usage, code: 2)
+    }
+} catch {
+    fail("\(error)", code: 1)
+}

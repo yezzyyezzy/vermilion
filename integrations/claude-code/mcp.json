@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "zhupi": {
+      "type": "stdio",
+      "command": "/Applications/Zhupi.app/Contents/Helpers/zhupi",
+      "args": ["mcp"],
+      "timeout": 86400000
+    }
+  }
+}
