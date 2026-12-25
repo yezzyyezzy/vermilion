@@ -547,6 +547,65 @@ def test_narrow():
     app.close(); cli.terminate(); cli.wait()
 
 
+COPY = """# 标题
+
+有 **加粗**、[链接](https://example.com)、[内链](#a) 和 ![图](a.png)
+second line
+third line
+
+3. 甲
+4. 乙
+   - 子项
+5. 丙
+
+- [x] 做完
+- [ ] 没做
+
+| 名 | 数 | 注 |
+| --- | ---: | --- |
+| a1 | b1 | c1 |
+| a2 | b2 | c2 |
+
+```python
+x = 1
+```
+
+终点
+"""
+
+def test_copy():
+    path, cli, session = begin("copy.md", COPY)
+    app = App(); app.start(session, path)
+    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    def copy(start, end=None):
+        clipboard.set_text("旧", -1)
+        r = app.rect("终点"); app.x("mousemove", int(r[2]) + 40, int(r[1])); app.x("click", 1)   # 先取消上次的选中
+        app.drag(start, end); app.x("key", "ctrl+c"); app.pump(.2)
+        html = clipboard.wait_for_contents(Gdk.Atom.intern("text/html", False)).get_data().decode()
+        return clipboard.wait_for_text(), html
+    # 批注的划线不带出去
+    app.drag("加粗"); app.note("x"); app.click("#composer .save")
+    text, html = copy("加粗")
+    assert text == "加粗" and html.startswith("<span") and "<strong>加粗</strong>" in html and "mark" not in html, html
+    # 表格：一格里的字只是字，跨格的补成完整的行
+    text, html = copy("b1"); assert text == "b1" and "<t" not in html, html
+    text, html = copy("b1", "a2"); assert text == "\tb1\tc1\na2\t\t" and "<table" in html, (text, html)
+    # 列表从中间选起，编号接着原来的
+    text, html = copy("乙", "丙"); assert text == "4. 乙\n   - 子项\n5. 丙" and 'start="4"' in html, (text, html)
+    # 全文
+    text, html = copy("标题", "终点")
+    assert text == ("标题\n\n有 加粗、链接、内链 和 图 second line third line\n\n3. 甲\n4. 乙\n   - 子项\n5. 丙\n\n☑ 做完\n☐ 没做\n\n"
+                    "名\t数\t注\na1\tb1\tc1\na2\tb2\tc2\n\nx = 1\n\n终点"), text
+    for part in ("<h1", 'href="https://example.com', "border: 1px solid", "[图片：图]", "☑", "<pre"): assert part in html, (part, html)
+    for part in ("按住", "mark", "contenteditable", '<a href="#a"', "<img"): assert part not in html, (part, html)
+    # 粘回朱批，格式不丢
+    app.x("key", "ctrl+v"); app.pump(.2); app.type("z")
+    want = COPY.replace(" 和 ![图](a.png)\nsecond line\nthird", " 和 ![图](a.png) second line third").replace("终点", "终点z")
+    app.until(lambda: open(path).read() == want, "粘贴后存盘")
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
 def test_one_megabyte():
     sample = open(os.path.join(ROOT, "samples/示例报告.md")).read().split("---\n", 2)[2]
     path, cli, session = begin("big.md", sample * (1024 * 1024 // len(sample.encode()) + 1))
