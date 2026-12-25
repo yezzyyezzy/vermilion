@@ -205,14 +205,22 @@ private final class Desk {
     @Test func writesAgainWhenOverwritten() throws {
         let desk = try Desk(), name = Desk.files[3]
         try desk.put(name, #"{"theme": "a"}"#)
-        let held = desk
-        DispatchQueue.global().async {
-            for _ in 0..<2000 {
-                if held.read(name)?.contains("vermilion") == true { _ = try? held.put(name, #"{"theme": "b"}"#); return }
+        let held = desk, started = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            started.signal()
+            for _ in 0..<5000 {
+                if held.read(name)?.contains("vermilion") == true {
+                    // 和 AGY 一样整份换掉，不会让人读到半个文件。
+                    _ = try? JSONFile.writeData(Data(#"{"theme": "b"}"#.utf8), to: held.home.appendingPathComponent(name))
+                    return
+                }
                 usleep(1000)
             }
         }
-        _ = try desk.setup.connect([.agy])
+        started.wait()
+        var setup = desk.setup
+        setup.pause = 500_000      // 机器忙的时候，也要让上面那一下赶在核对之前
+        _ = try setup.connect([.agy])
         #expect(desk.setup.status(.agy).state == .on)
         #expect(desk.read(name)!.contains(#""theme": "b""#))
     }
