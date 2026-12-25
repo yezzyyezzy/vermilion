@@ -1,6 +1,7 @@
 #!/bin/bash
 # 用真的 AGY 试一次。只对这一次有效：服务和技能放在新建的试用文件夹里，许可只给这次会话，
-# 不改 ~/.gemini 里的设置。AGY 会照常保存会话记录，并记住你信任这个试用文件夹。
+# 脚本自己不写 ~/.gemini。AGY 会照常往里面写：会话记录、工具说明的缓存，
+# 以及 settings.json 里「信任这个试用文件夹」的一条。
 # AGY 起来后会先停一下，输入「开始」它才动手，原因见下面的 first。
 #   bash scripts/try-agy.sh
 #   bash scripts/try-agy.sh "写一份……给我审"

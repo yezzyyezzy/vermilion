@@ -9,7 +9,7 @@
     bash scripts/build-app.sh
     bash scripts/try.sh          # 不用账号，由脚本假装 AI 修改
     bash scripts/try-claude.sh   # 用真的 Claude Code，只对这一次有效，不改 ~/.claude
-    bash scripts/try-agy.sh      # 用真的 AGY，同样只对这一次有效，不改 ~/.gemini 里的设置
+    bash scripts/try-agy.sh      # 用真的 AGY，同样不登记服务、不装技能
 
 `zhupi` 命令在 `build/Zhupi.app/Contents/Helpers/zhupi`，不带参数运行会显示用法。
 会话和批注存在 `~/Library/Application Support/Zhupi/sessions`。
