@@ -1,6 +1,7 @@
 #!/bin/bash
 # 用真的 AGY 试一次。只对这一次有效：服务和技能放在新建的试用文件夹里，许可只给这次会话，
 # 不改 ~/.gemini 里的设置。AGY 会照常保存会话记录，并记住你信任这个试用文件夹。
+# AGY 起来后会先停一下，输入「开始」它才动手，原因见下面的 first。
 #   bash scripts/try-agy.sh
 #   bash scripts/try-agy.sh "写一份……给我审"
 set -euo pipefail
@@ -13,6 +14,32 @@ folder="$root/build/试用/agy-$(date +%m%d-%H%M%S)"
 mkdir -p "$folder/.agents"
 git init -q "$folder"        # 自成一个仓库，AGY 不会把朱批的代码当成工作区
 cp -R "$root/integrations/agy/skills" "$folder/.agents/skills"
+
+# 启动 AGY 之前，先按它的办法问一遍 zhupi 有哪些工具。没答对就停在这里，不让用户白等一轮。
+python3 - "$zhupi" <<'PY'
+import json, subprocess, sys
+meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "try-agy", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {}}
+asks = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": {"_meta": meta}}) + "\n"
+               for i, m in ((1, "server/discover"), (2, "tools/list")))
+out = err = ""
+try:
+    done = subprocess.run([sys.argv[1], "mcp"], input=asks.encode(), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=10)
+    out, err = done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
+    replies = {r.get("id"): r.get("result") or {} for r in map(json.loads, out.splitlines())}
+    names = {tool["name"] for tool in replies.get(2, {}).get("tools", [])}
+    problem = None if names >= {"request_review", "get_review"} else "没有列出两个审阅工具"
+except subprocess.TimeoutExpired:
+    problem = "10 秒内没有应答完"
+except (OSError, ValueError, AttributeError) as error:
+    problem = repr(error)
+if problem:
+    sys.exit("自检没过：zhupi mcp %s。请把下面的内容发回来。\n命令：%s mcp\n输出：%s\n错误：%s"
+             % (problem, sys.argv[1], out.strip() or "无", err.strip() or "无"))
+print("自检通过：zhupi mcp 能正常应答。")
+PY
 
 # --settings 会不会整组替换 permissions，官方文档没说。所以先读出用户原有的规则，
 # 加上朱批再传进去，免得这次会话丢了用户设的禁止规则。读不懂就不传，由用户在弹窗上点。
@@ -44,6 +71,15 @@ else
   echo "读不懂 AGY 现有的设置，这次不预先许可。AGY 问能不能用 zhupi 时，选「允许」就行。"
 fi
 
+# 按文件夹登记的 MCP 服务，AGY 要到第一轮开始后才去连，所以第一轮看不到工具，第二轮才有
+# （antigravity-cli 的 issue 1989）。第一轮只用来等它连上，由用户说「开始」进入第二轮。
+task="${1:-写两份 Markdown 给我审：report.md 是一份 800 字左右的报告，比较自建和托管 PostgreSQL；checklist.md 是对应的迁移清单。}"
+first="先不要动手，也不要调用任何工具，只回复一句：准备好了，请输入「开始」。等我说「开始」，再做这件事：$task"
+
 cd "$folder"
-exec agy "${arguments[@]}" --prompt-interactive \
-  "${1:-写两份 Markdown 给我审：report.md 是一份 800 字左右的报告，比较自建和托管 PostgreSQL；checklist.md 是对应的迁移清单。}"
+echo "AGY 说准备好了以后，输入「开始」并回车。"
+status=0
+agy "${arguments[@]}" --log-file "$folder/agy.log" --prompt-interactive "$first" || status=$?
+echo "文档在 $folder"
+echo "如果 AGY 没能送审，把这份日志发回来：$folder/agy.log"
+exit "$status"
