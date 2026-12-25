@@ -12,6 +12,8 @@ xcode-select -p >/dev/null 2>&1 || stop "需要 Apple 的命令行开发工具�
 xcrun --find swift >/dev/null 2>&1 || stop "找不到 swift。先运行 xcode-select --install，装好后再运行一次这条命令。"
 
 bash scripts/build-app.sh
+# 旧版还开着就先关掉，批注是随写随存的，不会丢。命令行工具不用退出。
+if pkill -f "^/Applications/Vermilion.app/Contents/MacOS/"; then echo "已关闭正在运行的旧版"; sleep 1; fi
 build/Vermilion.app/Contents/Helpers/vermilion setup app
 open /Applications/Vermilion.app
 echo
