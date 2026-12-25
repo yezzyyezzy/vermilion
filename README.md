@@ -98,4 +98,6 @@ Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作
     swift test
     node --test Tests/web/*.test.mjs
 
-用到的开源组件和它们的许可在 [Resources/THIRD-PARTY-LICENSES.txt](Resources/THIRD-PARTY-LICENSES.txt)。
+## 许可
+
+朱批用 [MIT 许可](LICENSE)。用到的开源组件和它们的许可在 [Resources/THIRD-PARTY-LICENSES.txt](Resources/THIRD-PARTY-LICENSES.txt)。

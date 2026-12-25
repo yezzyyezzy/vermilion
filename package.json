@@ -1,6 +1,7 @@
 {
   "name": "vermilion-renderer",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "esbuild web-src/main.js --bundle --format=iife --minify --target=safari17 --legal-comments=none --outfile=Resources/web/renderer.bundle.js"
