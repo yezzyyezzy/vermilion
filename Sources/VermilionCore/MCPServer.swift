@@ -7,7 +7,7 @@ public final class MCPServer: @unchecked Sendable {
     static let legacy = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     static let versions = [modern] + legacy
     static let metaPrefix = "io.modelcontextprotocol/"
-    static let info: [String: Any] = ["name": "vermilion", "version": "0.3.0"]
+    static let info: [String: Any] = ["name": "vermilion", "version": "0.4.0"]
 
     private struct RPCError: Error {
         let code: Int, message: String
