@@ -1,4 +1,4 @@
-"""把朱批接入 Claude Code 和 AGY。由 install.sh 调用。
+"""把朱批接入 Claude Code 和 AGY，或者撤销。由 install.sh 和 uninstall.sh 调用。
 
 只增删朱批自己的内容：直接在原文里插入或剪掉那一小段，其余一个字节都不动。
 写之前先备份，写之前还会把结果重新解析一遍，确认除了朱批那几项没有别的变化。
@@ -172,6 +172,14 @@ class Config:
                 self.text = insert(self.text, at, "permissions", {"allow": [rule]})
             self.want.setdefault("permissions", {}).setdefault("allow", []).append(rule)
 
+    def disallow(self, rules):
+        for rule in rules:
+            allowed = self.container(["permissions", "allow"], list)
+            while rule in allowed:
+                at, _ = find(self.text, ["permissions", "allow"])
+                self.text = remove(self.text, at, allowed.index(rule))
+                allowed.remove(rule)
+
     def check(self):
         if json.loads(self.text) != self.want:
             raise Stop("%s 改完的结果和预想的不一样，没有写入。请把这句话发给我。" % self.shown)
@@ -240,6 +248,19 @@ def put_skill(folder, origin):
         shutil.copy2(place, "%s.zhupi-backup-%s" % (place, STAMP))
     write(place, content)
     print("  已放好  %s" % short(place))
+
+
+def drop_skill(folder):
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    for file in [folder / "SKILL.md", *folder.glob("SKILL.md.zhupi-backup-*")]:
+        if file.exists():
+            file.unlink()
+    if any(folder.iterdir()):
+        print("  留下了  %s，里面还有不是朱批放的文件" % short(folder))
+    else:
+        folder.rmdir()
+        print("  已删除  %s" % short(folder))
 
 
 # ---- 正在运行的程序 ----
@@ -355,11 +376,38 @@ def install():
         config.save()
     print("\n装好了。确认的办法：")
     print("  分别打开 claude 和 agy，输入 /mcp，列表里的 zhupi 显示已连接，就是接上了")
+    print("撤销：bash \"%s\"" % (ROOT / "scripts/uninstall.sh"))
+
+
+def uninstall():
+    wait_until_quit()
+    configs = []
+    for target in targets():
+        config = Config(target["server"][0])
+        config.drop_server()
+        configs.append(config)
+        path, rules = target["allow"]
+        config = Config(path)
+        config.disallow(rules)
+        configs.append(config)
+    for config in configs:
+        config.check()
+    for config in configs:
+        config.save()
+    for target in targets():
+        drop_skill(target["skill"][0])
+    cache = HOME / ".gemini/antigravity-cli/mcp/zhupi"   # AGY 自己记下的工具说明
+    if cache.is_dir() and not cache.is_symlink():
+        shutil.rmtree(cache)
+        print("  已删除  %s" % short(cache))
+    print("\n已撤销，Claude Code 和 AGY 都不再连接朱批。")
+    print("应用还在 %s，不想要就拖进废纸篓。" % APP)
+    print("批注记录还在 ~/Library/Application Support/Zhupi，要不要删由你决定。")
 
 
 if __name__ == "__main__":
     try:
-        {"install": install}[sys.argv[1]]()
+        {"install": install, "uninstall": uninstall}[sys.argv[1]]()
     except Stop as stop:
         sys.exit("\n停下了：%s" % stop)
     except subprocess.CalledProcessError as error:

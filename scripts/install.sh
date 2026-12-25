@@ -4,5 +4,6 @@
 #   /Applications/Zhupi.app
 #   ~/.claude.json、~/.claude/settings.json、~/.claude/skills/zhupi-review/
 #   ~/.gemini/config/mcp_config.json、~/.gemini/antigravity-cli/settings.json、~/.gemini/config/skills/zhupi-review/
+# 撤销：bash scripts/uninstall.sh
 set -euo pipefail
 exec python3 "$(dirname "$0")/integrate.py" install
