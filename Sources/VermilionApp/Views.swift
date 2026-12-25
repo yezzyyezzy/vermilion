@@ -50,7 +50,10 @@ struct RootView: View {
                     WebPane(view: model.web.view)
                     if model.currentID == nil {
                         Palette.paper
-                        Text(model.emptyMessage).font(.system(size: 15)).foregroundStyle(Palette.muted)
+                        VStack(spacing: 14) {
+                            Text(model.emptyMessage).font(.system(size: 15)).foregroundStyle(Palette.muted)
+                            Button("接入命令行工具…") { model.onShowSetup() }
+                        }
                     }
                 }
             }

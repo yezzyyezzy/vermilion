@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let model = AppModel()
     private var quitting = false
     private var window: NSWindow?
+    private let setup = SetupModel()
+    private var setupWindow: NSWindow?
 
     // 冷启动时，系统可能先送来链接，再通知启动完成。model 从一开始就在，两种顺序都能接住。
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -19,8 +21,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        model.onShowSetup = { [weak self] in self?.showSetup(nil) }
         model.start()
         showWindow()
+        // 稍等一下：如果是命令行工具叫起来的，先让用户看要审的文件。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+            if model.currentID == nil, setup.wantsAttention { showSetup(nil) }
+        }
     }
 
     /// 关窗口不等于放弃审阅，应用留着，点程序坞图标就回来。
@@ -64,6 +71,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.activate()
     }
 
+    @objc private func showSetup(_ sender: Any?) {
+        if setupWindow == nil {
+            let created = NSWindow(contentViewController: NSHostingController(rootView: SetupView(model: setup)))
+            created.title = "接入命令行工具"
+            created.styleMask = [.titled, .closable]
+            created.isReleasedWhenClosed = false
+            created.center()
+            setupWindow = created
+        }
+        setup.refresh()
+        setupWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
     // MARK: 菜单
 
     private func makeMenu() -> NSMenu {
@@ -93,6 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         _ = add("朱批", [
             system("关于朱批", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            .separator(),
+            own("接入命令行工具…", #selector(showSetup(_:))),
             .separator(),
             system("隐藏朱批", #selector(NSApplication.hide(_:)), "h"),
             system("隐藏其他", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

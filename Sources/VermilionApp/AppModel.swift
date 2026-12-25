@@ -35,6 +35,7 @@ final class AppModel: ObservableObject {
     @Published var overallComment = ""
     @Published var includeDrafts = true
 
+    var onShowSetup: () -> Void = {}
     let web = WebBridge()
     private let store = SessionStore.standard()
     private var review: OpenReview?
