@@ -18,6 +18,8 @@ cp "$bin/VermilionApp" "$next/Contents/MacOS/Vermilion"
 cp "$bin/vermilion" "$next/Contents/Helpers/vermilion"
 cp -R Resources/web "$next/Contents/Resources/web"
 cp Resources/THIRD-PARTY-LICENSES.txt "$next/Contents/Resources/"
+mkdir "$next/Contents/Resources/integrations"   # 接入时从这里拿登记内容和技能
+cp -R integrations/claude-code integrations/agy "$next/Contents/Resources/integrations/"
 iconutil -c icns Resources/AppIcon.iconset -o "$next/Contents/Resources/AppIcon.icns"
 cp Resources/Info.plist "$next/Contents/Info.plist"
 

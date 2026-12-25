@@ -1,0 +1,243 @@
+import Foundation
+import Testing
+@testable import VermilionCore
+
+/// 全部在临时文件夹里，用假的用户文件夹、假的进程列表和假的应用。登记内容用仓库里真的那份。
+private final class Desk {
+    let box: Sandbox
+    var programs = ""
+    var home: URL { box.root.appendingPathComponent("home") }
+    var bundle: URL { box.root.appendingPathComponent("代码 目录/build/Vermilion.app") }
+    var app: URL { box.root.appendingPathComponent("Applications/Vermilion.app") }
+    var setup: Setup { Setup(home: home, bundle: bundle, app: app, processes: { self.programs }) }
+
+    static let files = [".claude.json", ".claude/settings.json", ".gemini/config/mcp_config.json", ".gemini/antigravity-cli/settings.json"]
+    static let skills = [".claude/skills/vermilion-review", ".gemini/config/skills/vermilion-review"]
+
+    init() throws {
+        box = try Sandbox()
+        for folder in ["home", "Applications", "代码 目录/build/Vermilion.app/Contents/Resources"] {
+            try FileManager.default.createDirectory(at: box.root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: #filePath).appendingPathComponent("../../../integrations").standardized,
+                                         to: bundle.appendingPathComponent("Contents/Resources/integrations"))
+        try write("代码 目录/build/Vermilion.app/Contents/Info.plist", "io.github.yezzyyezzy.vermilion")
+        try helper("""
+            while read -r line; do case "$line" in *tools/list*)
+            echo '{"id":2,"result":{"tools":[{"name":"request_review"},{"name":"get_review"}]}}';; esac; done
+            """)
+    }
+
+    func helper(_ script: String) throws {
+        let path = try write("代码 目录/build/Vermilion.app/Contents/Helpers/vermilion", "#!/bin/sh\n" + script + "\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+    }
+
+    @discardableResult func write(_ name: String, _ text: String) throws -> String { try box.write(name, text) }
+    @discardableResult func put(_ name: String, _ text: String) throws -> String { try box.write("home/" + name, text) }
+    func read(_ name: String) -> String? { (try? Data(contentsOf: home.appendingPathComponent(name))).map { String(decoding: $0, as: UTF8.self) } }
+
+    func snapshot() -> [String: Data] {
+        var all: [String: Data] = [:]
+        for name in (try? FileManager.default.subpathsOfDirectory(atPath: home.path)) ?? [] {
+            all[name] = try? Data(contentsOf: home.appendingPathComponent(name))
+        }
+        return all
+    }
+
+    func mode(_ name: String) -> Int? {
+        ((try? FileManager.default.attributesOfItem(atPath: home.appendingPathComponent(name).path))?[.posixPermissions] as? NSNumber)?.intValue
+    }
+}
+
+@Suite struct SetupTests {
+    @Test func connectsFromNothingAndAgainWithoutChange() throws {
+        let desk = try Desk()
+        #expect(desk.setup.status(.claude) == .init(isInstalled: false, state: .off))
+        _ = try desk.setup.connect(CLITool.allCases)
+        for tool in CLITool.allCases { #expect(desk.setup.status(tool) == .init(isInstalled: true, state: .on)) }
+        #expect(desk.read(".claude.json") == """
+            {
+              "mcpServers": {
+                "vermilion": {
+                  "type": "stdio",
+                  "command": "/Applications/Vermilion.app/Contents/Helpers/vermilion",
+                  "args": [
+                    "mcp"
+                  ],
+                  "timeout": 86400000
+                }
+              }
+            }
+
+            """)
+        #expect(desk.mode(".claude.json") == 0o600)
+        #expect(!desk.setup.needsAppCopy)
+
+        let before = desk.snapshot()
+        let again = try desk.setup.connect(CLITool.allCases)
+        #expect(again.allSatisfy { $0.hasPrefix("不用改") })
+        #expect(desk.snapshot() == before)
+
+        _ = try desk.setup.disconnect(CLITool.allCases)
+        for tool in CLITool.allCases { #expect(desk.setup.status(tool).state == .off) }
+        for skill in Desk.skills { #expect(desk.read(skill + "/SKILL.md") == nil) }
+        _ = try desk.setup.disconnect(CLITool.allCases)
+    }
+
+    @Test func leavesEverythingElseByteForByte() throws {
+        // 数字的写法、转义、奇怪的缩进、一行写完、制表符、BOM、Windows 换行，都要原样留下。
+        let texts = [
+            "{\n  \"n\": 1.0e-7, \"big\": 123456789012345678901234567890,\n  \"s\": \"\\u4e2d\\/\\ud83d\",\n"
+                + "  \"mcpServers\": {\n    \"other\": {\"command\": \"x\", \"args\": [ ]}\n  },\n  \"z\": [1,2,\n 3]\n}",
+            #"{"permissions":{"deny":["Read(.env)"],"allow":["Bash(ls:*)"]},"theme":"dark"}"#,
+            "\u{FEFF}{\r\n\t\"mcpServers\": {\r\n\t\t\"a\": {\r\n\t\t\t\"command\": \"a\"\r\n\t\t}\r\n\t}\r\n}\r\n",
+            "{\n    \"permissions\": {\n        \"allow\": [\n            \"command(git)\"\n        ]\n    }\n}\n",
+        ]
+        let desk = try Desk()
+        for (name, text) in zip(Desk.files, texts) { try desk.put(name, text) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: desk.home.path + "/.claude.json")
+        _ = try desk.setup.connect(CLITool.allCases)
+        for tool in CLITool.allCases { #expect(desk.setup.status(tool).state == .on) }
+        #expect(desk.mode(".claude.json") == 0o640)
+        #expect(desk.read(Desk.files[1]) == #"{"permissions":{"deny":["Read(.env)"],"allow":["Bash(ls:*)", "mcp__vermilion__request_review", "mcp__vermilion__get_review"]},"theme":"dark"}"#)
+        #expect(!desk.read(Desk.files[2])!.replacingOccurrences(of: "\r\n", with: "").utf8.contains(10))
+        for (name, text) in zip(Desk.files, texts) {
+            let backups = desk.snapshot().filter { $0.key.hasPrefix(name + ".vermilion-backup-") }
+            #expect(backups.map(\.value) == [Data(text.utf8)])
+        }
+        _ = try desk.setup.disconnect(CLITool.allCases)
+        for (name, text) in zip(Desk.files, texts) { #expect(desk.read(name).map { Data($0.utf8) } == Data(text.utf8)) }
+    }
+
+    @Test func oneToolAtATime() throws {
+        let desk = try Desk()
+        _ = try desk.setup.connect([.agy])
+        #expect(desk.read(".claude.json") == nil)
+        _ = try desk.setup.connect([.claude])
+        _ = try desk.setup.disconnect([.agy])
+        #expect(desk.setup.status(.claude).state == .on)
+        #expect(desk.setup.status(.agy).state == .off)
+    }
+
+    @Test func emptyFilesAndContainers() throws {
+        let desk = try Desk()
+        for (name, text) in zip(Desk.files, ["{\n  \"mcpServers\": {},\n  \"a\": 1\n}\n", "{\"permissions\": {\"allow\": []}}", "", "{}"]) {
+            try desk.put(name, text)
+        }
+        _ = try desk.setup.connect(CLITool.allCases)
+        for tool in CLITool.allCases { #expect(desk.setup.status(tool).state == .on) }
+    }
+
+    @Test func disconnectKeepsLaterChanges() throws {
+        let desk = try Desk()
+        _ = try desk.setup.connect([.claude])
+        let text = try #require(desk.read(".claude.json"))
+        try desk.put(".claude.json", text.replacingOccurrences(of: "\"vermilion\": {", with: "\"later\": 1,\n    \"vermilion\": {"))
+        try desk.put(Desk.skills[0] + "/笔记.md", "留着")
+        _ = try desk.setup.disconnect([.claude])
+        #expect(desk.read(".claude.json") == "{\n  \"mcpServers\": {\n    \"later\": 1\n  }\n}\n")
+        #expect(desk.read(Desk.skills[0] + "/笔记.md") == "留着")
+        #expect(desk.read(Desk.skills[0] + "/SKILL.md") == nil)
+    }
+
+    @Test(arguments: [
+        (1, "{\n  // 注释\n  \"a\": 1\n}"), (3, "{\"a\": 1,}"), (1, "{\"permissions\": {\"allow\": \"all\"}}"), (1, "{\"permissions\": []}"),
+        (0, "{\"mcpServers\": {\"vermilion\": {\"command\": \"/别的/vermilion\"}}}"), (0, "{\"mcpServers\": 1}"), (2, "[]"), (2, "{\"a\": 01}"), (2, "{\"a\": 1"),
+    ])
+    func stopsBeforeTouchingAnything(file: Int, text: String) throws {
+        let desk = try Desk()
+        try desk.put(Desk.files[file], text)
+        #expect(throws: VermilionError.self) { try desk.setup.connect(CLITool.allCases) }
+        #expect(desk.snapshot() == [Desk.files[file]: Data(text.utf8)])
+        #expect(!FileManager.default.fileExists(atPath: desk.app.path))
+    }
+
+    @Test func waitsForRunningPrograms() throws {
+        let desk = try Desk()
+        for (command, name) in [("claude --resume", "Claude Code"), ("/Users/a/.local/bin/agy", "AGY"),
+                                ("/Users/a/.local/share/claude/versions/2.1.358 -c", "Claude Code"),
+                                ("/Users/a/Library/Application Support/Claude/claude-code/2.1.0/claude.app/Contents/MacOS/claude", "Claude 桌面应用里的 Claude Code"),
+                                ("\(desk.app.path)/Contents/MacOS/Vermilion", "朱批")] {
+            desk.programs = "    1 /sbin/launchd\n   77 \(command)\n"
+            #expect(try desk.setup.running(CLITool.allCases, connecting: true).map(\.name) == [name])
+            #expect(throws: VermilionError.self) { try desk.setup.connect(CLITool.allCases) }
+            #expect(desk.snapshot().isEmpty)
+        }
+        desk.programs = " 77 /Applications/Claude.app/Contents/MacOS/Claude\n 78 vim /x/claude-code/mcp.json\n 79 agy\n"
+        _ = try desk.setup.connect([.claude])      // 只接 Claude Code，不用退 AGY
+    }
+
+    @Test func noticesOldPartsAndUpdatesThem() throws {
+        let desk = try Desk()
+        _ = try desk.setup.connect(CLITool.allCases)
+        try desk.put(Desk.skills[1] + "/SKILL.md", "旧说明")
+        try desk.put(Desk.files[0], #"{"mcpServers": {"vermilion": {"command": "/旧/Vermilion.app/Contents/Helpers/vermilion"}, "b": {}}}"#)
+        try desk.write("代码 目录/build/Vermilion.app/Contents/Info.plist", "io.github.yezzyyezzy.vermilion 新版")
+        for tool in CLITool.allCases { #expect(desk.setup.status(tool).state == .stale) }
+        #expect(desk.setup.needsAppCopy)
+        #expect(try desk.setup.plan([.agy]).count == 4)
+        _ = try desk.setup.connect(CLITool.allCases)
+        for tool in CLITool.allCases { #expect(desk.setup.status(tool).state == .on) }
+        #expect(!desk.setup.needsAppCopy)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: desk.app.deletingLastPathComponent().path) == ["Vermilion.app"])
+    }
+
+    @Test func refusesForeignAppAndBrokenApp() throws {
+        let desk = try Desk()
+        try FileManager.default.createDirectory(at: desk.app, withIntermediateDirectories: true)
+        #expect(throws: VermilionError.self) { try desk.setup.connect([.claude]) }
+        try FileManager.default.removeItem(at: desk.app)
+        try desk.helper("exit 1")
+        #expect(throws: VermilionError.self) { try desk.setup.connect([.claude]) }
+        #expect(desk.snapshot().isEmpty)
+    }
+
+    @Test func followsLinkedSettings() throws {
+        let desk = try Desk()
+        let real = try desk.put("dotfiles/settings.json", "{\n  \"a\": 1\n}\n")
+        try FileManager.default.createDirectory(atPath: desk.home.path + "/.claude", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: desk.home.path + "/.claude/settings.json", withDestinationPath: real)
+        _ = try desk.setup.connect([.claude])
+        #expect(desk.read("dotfiles/settings.json")!.contains("mcp__vermilion__get_review"))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: desk.home.path + "/.claude/settings.json") == real)
+    }
+
+    /// 用 2026-12-25 的安装脚本装过、应用还叫 Zhupi 的样子。
+    @Test func replacesTheOldName() throws {
+        let desk = try Desk()
+        let old = #"{"command": "/Applications/Zhupi.app/Contents/Helpers/zhupi", "args": ["mcp"]}"#
+        try desk.put(Desk.files[0], "{\n  \"a\": 1.0,\n  \"mcpServers\": {\n    \"zhupi\": \(old),\n    \"b\": {}\n  }\n}\n")
+        try desk.put(Desk.files[1], #"{"permissions": {"allow": ["x", "mcp__zhupi__request_review", "mcp__zhupi__get_review"]}}"#)
+        try desk.put(Desk.files[2], #"{"mcpServers": {"zhupi": \#(old)}}"#)
+        try desk.put(Desk.files[3], #"{"permissions": {"allow": ["mcp(zhupi/*)"]}}"#)
+        try desk.put(".claude/skills/zhupi-review/SKILL.md", "旧")
+        try desk.put(".gemini/config/skills/zhupi-review/SKILL.md", "旧")
+        try desk.write("Applications/Zhupi.app/Contents/Info.plist", "local.zhupi.app")
+        let oldApp = desk.app.deletingLastPathComponent().appendingPathComponent("Zhupi.app").path
+        for tool in CLITool.allCases { #expect(desk.setup.status(tool).state == .stale) }
+
+        // 先只换一个，另一个还要用旧应用。
+        #expect(try desk.setup.plan([.claude]).contains("删除旧的 ~/.claude/skills/zhupi-review"))
+        _ = try desk.setup.connect([.claude])
+        #expect(desk.setup.status(.claude).state == .on && desk.setup.status(.agy).state == .stale)
+        #expect(FileManager.default.fileExists(atPath: oldApp))
+
+        #expect(try desk.setup.plan([.agy]).last == "把旧的 \(oldApp) 放进废纸篓")
+        _ = try desk.setup.connect([.agy])
+        #expect(desk.setup.status(.agy).state == .on)
+        #expect(!FileManager.default.fileExists(atPath: oldApp))
+        for name in Desk.files { #expect(!desk.read(name)!.contains("zhupi")) }
+        #expect(desk.read(Desk.files[0])!.hasPrefix("{\n  \"a\": 1.0,\n  \"mcpServers\": {\n    \"b\": {},\n    \"vermilion\": {"))
+        #expect(desk.snapshot().keys.filter { $0.contains("zhupi-review") }.isEmpty)
+    }
+
+    @Test func disconnectAlsoRemovesTheOldName() throws {
+        let desk = try Desk()
+        try desk.put(Desk.files[0], #"{"mcpServers": {"zhupi": {"command": "/Applications/Zhupi.app/Contents/Helpers/zhupi"}}}"#)
+        try desk.put(Desk.files[1], #"{"permissions": {"allow": ["mcp__zhupi__request_review"]}}"#)
+        _ = try desk.setup.disconnect([.claude])
+        #expect(desk.read(Desk.files[0]) == #"{"mcpServers": {}}"#)
+        #expect(desk.read(Desk.files[1]) == #"{"permissions": {"allow": []}}"#)
+    }
+}

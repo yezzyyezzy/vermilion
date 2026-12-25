@@ -7,16 +7,21 @@ let usage = """
   vermilion result <会话ID 或文件> [--json]
   vermilion open <文件>
   vermilion mcp
+  vermilion setup [status | connect | disconnect] [claude | agy]
+  vermilion setup app
 
 review  打开朱批请用户审阅，一直等到有结论。可以写几份文件，一起审
 result  立即取回某次审阅的结果
 open    只打开阅读，不等待
 mcp     作为 MCP 服务运行，由 Claude Code 等工具启动，不用手动运行
+setup   查看、接入或撤销 Claude Code 和 AGY，和应用里的「接入命令行工具」是同一回事。不写哪个就是两个都要。
+        setup app 只把应用放进 /Applications
 
 退出码：0 有结论，1 运行错误，2 参数错误，3 还没有结论
 """
 
 func fail(_ message: String, code: Int32) -> Never {
+    fflush(stdout)
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(code)
 }
@@ -54,14 +59,18 @@ func output(_ result: ReviewResult, _ session: Session, json: Bool) throws {
     }
 }
 
+func ownBundle() -> URL? {
+    let helper = Bundle.main.executableURL?.resolvingSymlinksInPath()
+    let bundle = helper?.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    return bundle?.pathExtension == "app" ? bundle : nil
+}
+
 /// 命令行程序在应用包里时，打开的就是它所在的那一份应用，不会误开别处的旧版本。
 func openInApp(_ target: String) throws {
     let process = Process()
-    let helper = Bundle.main.executableURL?.resolvingSymlinksInPath()
-    let bundle = helper?.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let environment = ProcessInfo.processInfo.environment
     process.executableURL = URL(fileURLWithPath: environment["VERMILION_OPEN"] ?? "/usr/bin/open")
-    if let bundle, bundle.pathExtension == "app" {
+    if let bundle = ownBundle() {
         process.arguments = ["-a", bundle.path, target]
     } else {
         process.arguments = ["-b", "io.github.yezzyyezzy.vermilion", target]
@@ -159,6 +168,46 @@ func open(_ arguments: [String]) throws {
     try openInApp(path)
 }
 
+func setup(_ arguments: [String]) throws {
+    guard let bundle = ownBundle() else { fail("要用应用包里的 vermilion 运行，它在 Vermilion.app/Contents/Helpers 里", code: 2) }
+    let setup = Setup(bundle: bundle)
+    let action = arguments.first ?? "status"
+    let names = arguments.dropFirst()
+    let tools: [CLITool] = names.isEmpty ? CLITool.allCases : names.compactMap { CLITool(rawValue: $0) }
+    guard ["status", "connect", "disconnect"].contains(action) || action == "app" && names.isEmpty, names.isEmpty || tools.count == names.count else {
+        fail(usage, code: 2)
+    }
+    if action == "status" {
+        for tool in tools {
+            let status = setup.status(tool)
+            print("\(tool.name)：\(status.isInstalled ? "" : "没找到，")\(status.state.summary)")
+        }
+        return
+    }
+    let connecting = action != "disconnect"
+    while true {
+        let running = try setup.running(action == "app" ? [] : tools, connecting: connecting)
+        if running.isEmpty { break }
+        print(action == "app" ? "朱批还开着，请先退出：" : "这些程序还开着。它们会自己改写配置，同时改容易互相覆盖，请先退出：")
+        for program in running { print("  \(program.name)（进程 \(program.pid)）\(program.command.prefix(90))") }
+        guard isatty(STDIN_FILENO) != 0 else { fail("退出它们以后再运行一次。", code: 1) }
+        print("退出以后按回车继续，不想继续就按 Control-C：", terminator: "")
+        fflush(stdout)
+        guard readLine() != nil else { fail("已取消，什么都没改。", code: 130) }
+    }
+    if action == "app" {
+        for line in try setup.installApp() { print(line) }
+        return
+    }
+    for line in try connecting ? setup.connect(tools) : setup.disconnect(tools) { print("  " + line) }
+    if connecting {
+        print("\n接好了。打开 \(tools.map(\.command).joined(separator: " 或 "))，输入 /mcp，看到 vermilion 已连接就行。")
+    } else {
+        print("\n已撤销。应用还在 \(setup.app.path)，不想要就拖进废纸篓。")
+        print("批注记录还在 ~/Library/Application Support/Vermilion，要不要删由你决定。")
+    }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 do {
     switch arguments.first {
@@ -168,6 +217,10 @@ do {
     case "mcp":
         guard arguments.count == 1 else { fail(usage, code: 2) }
         mcp()
+    case "setup":
+        // 等用户按回车时，Control-C 要能直接停下。
+        [SIGINT, SIGTERM, SIGHUP].forEach { signal($0, SIG_DFL) }
+        try setup(Array(arguments.dropFirst()))
     case "help", "--help", "-h": print(usage)
     default: fail(usage, code: 2)
     }
