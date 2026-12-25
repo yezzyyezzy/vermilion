@@ -1,38 +1,101 @@
-# 朱批
+# 朱批 Vermilion
 
-在 Mac 上批注 AI 写的 Markdown。设计和决定见 [docs/设计文档.md](docs/设计文档.md)，目前能读、能批，也能直接改正文。点完成后窗口留着，看着 AI 改；一次可以审几份文件。Claude Code 和 AGY 都通过 `vermilion mcp` 接入，用 `scripts/install.sh` 登记。
+在 Mac 上批注 AI 写的 Markdown。
 
-## 编译和试用
+Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作业一样划线、写意见，也可以直接改正文，点「完成」，它拿着你的批注接着改，你看着文字一处处变。改完再送审，直到你点「通过」。
 
-需要 macOS 14 以上和 Command Line Tools，不需要完整的 Xcode，不需要 Node。
+- **批注不写进文件。** Markdown 保持干净，批注存在你自己的 Mac 上。
+- **不联网，不用账号，不收集数据。** 文档里的网络图片也要你点了才加载。
+- **一次可以审几份文件。**
 
-    bash scripts/build-app.sh
-    bash scripts/try.sh          # 不用账号，由脚本假装 AI 修改
-    bash scripts/try-claude.sh   # 用真的 Claude Code，只对这一次有效，不改 ~/.claude
-    bash scripts/try-agy.sh      # 用真的 AGY，同样不登记服务、不装技能
+*Vermilion is a native macOS app for reviewing Markdown written by AI coding agents (Claude Code, AGY). Select text, leave comments or edit directly, and the agent revises while you watch. The interface is in Chinese only for now.*
 
-## 正式接入
+## 安装
 
-    bash scripts/install.sh      # 先退出 claude 和 agy。装好后在任何文件夹里都能送审
-    bash scripts/uninstall.sh    # 撤销，只去掉朱批自己的内容
+需要 macOS 14 或更新的版本。
 
-会改哪些文件写在 `install.sh` 开头。改之前先备份，可以重复运行。重新编译后也用它更新 `/Applications` 里的应用。
+### 从源码安装（推荐）
 
-`vermilion` 命令在 `build/Vermilion.app/Contents/Helpers/vermilion`，不带参数运行会显示用法。
-会话和批注存在 `~/Library/Application Support/Vermilion/sessions`。
+需要 Apple 的命令行开发工具，不需要完整的 Xcode。没有的话先运行 `xcode-select --install`。然后：
 
-## 目录
+    git clone https://github.com/yezzyyezzy/vermilion.git && bash vermilion/scripts/install.sh
 
-- `Sources/VermilionCore`：会话、定位、结果文本。只依赖 Foundation，在 Linux 上也能编译和测试
-- `Sources/vermilion`：命令行
-- `Sources/VermilionApp`：界面。不能用 `@State`：macOS 27 SDK 里它是宏，只装 Command Line Tools 时编译不了
-- `integrations/claude-code`：给 Claude Code 的技能和服务配置
-- `integrations/agy`：给 AGY 的技能、服务配置和许可
+它在你的 Mac 上编译，放进「应用程序」文件夹，然后打开，要一两分钟。更新时在 `vermilion` 文件夹里运行：
+
+    git pull && bash scripts/install.sh
+
+### 用 DMG 安装
+
+在 Releases 里下载，打开后把 Vermilion 拖进 Applications。
+
+这个应用**没有经过 Apple 公证**，因为公证要加入每年 99 美元的开发者计划。所以第一次打开时系统会拦下来。按 [Apple 的说明](https://support.apple.com/102445)，可以在「系统设置 > 隐私与安全性」里点「仍要打开」。有的 macOS 版本可能不给这个选项，那就从源码安装，不用为此关闭系统的安全设置。
+
+## 接入 Claude Code 和 AGY
+
+第一次打开朱批时会显示「接入命令行工具」，平时在菜单「朱批 > 接入命令行工具…」。
+
+1. 退出正在运行的 `claude` 和 `agy`。
+2. 点「接入」，看一眼它要改哪些文件，确认。
+3. 重新打开 `claude` 或 `agy`，输入 `/mcp`，看到 vermilion 已连接就行。
+
+以后让它们写报告、方案这类长文档，写完会自己送审。也可以直接说「用朱批给我审」。
+
+它会改的地方，都只加朱批自己的内容，改配置前先备份在旁边：
+
+| | Claude Code | AGY |
+| --- | --- | --- |
+| 登记服务 | `~/.claude.json` | `~/.gemini/config/mcp_config.json` |
+| 允许调用两个工具 | `~/.claude/settings.json` | `~/.gemini/antigravity-cli/settings.json` |
+| 技能说明 | `~/.claude/skills/vermilion-review/` | `~/.gemini/config/skills/vermilion-review/` |
+
+喜欢终端的话，`/Applications/Vermilion.app/Contents/Helpers/vermilion setup connect` 做同样的事。
+
+## 不接入也能用
+
+    /Applications/Vermilion.app/Contents/Helpers/vermilion review 报告.md
+
+它会等你批完，把结果打印出来。不带参数运行显示全部用法。
+
+## 卸载
+
+1. 在「接入命令行工具」里点「撤销」。只去掉朱批自己的内容，你之后做的其他改动都保留。
+2. 把「应用程序」里的 Vermilion 拖进废纸篓。
+3. 批注记录在 `~/Library/Application Support/Vermilion`，不想要就删掉。
+
+## 常见问题
+
+**写完文档没有弹出来。** 输入 `/mcp` 看 vermilion 是否已连接。没有就重新打开命令行工具。AGY 刚启动时可能还没连上，回它一句「继续」。还不行就直接说「用朱批给我审」。
+
+**提示要先退出 Claude Code 或 AGY。** 它们会自己改写配置，同时改容易互相覆盖。Claude 桌面应用里也带着一份 Claude Code。
+
+**提示配置文件看不懂。** 里面有注释或多余的逗号。朱批不会去猜，什么都没有改。改成标准的 JSON 后再试。
+
+**系统问能不能访问桌面、文稿或下载文件夹。** 文档放在那里时会问，允许才能打开。从源码更新后可能会再问一次。
+
+**能等多久？** 登记的时限是 24 小时。中途断开也不要紧，批注随写随存。AGY 等半小时以上的情况还没有实测过。
+
+## 开发
+
+设计和每个决定的理由见 [docs/设计文档.md](docs/设计文档.md)。
+
+- `Sources/VermilionCore`：会话、定位、结果文本、接入。只依赖 Foundation，在 Linux 上也能编译和测试
+- `Sources/vermilion`：命令行和 MCP 服务
+- `Sources/VermilionApp`：界面。不能用 `@State`：macOS 27 SDK 里它是宏，只装命令行开发工具时编译不了
+- `integrations`：两个工具的登记内容、许可和技能
 - `web-src`：编辑器（ProseMirror）、划线和批注卡片。`parse.js` 和 `serialize.js` 负责读写 Markdown，没改的行原样保留。改完运行 `npm ci && npm run build`，生成 `Resources/web/renderer.bundle.js`
 - `Sources/vermilion-harness`、`Tests/web`：在 Linux 上用真的 WebKit 跑整条流程，说明在 `Tests/web/run.py` 开头
 
-## 测试
+试用，不改任何配置：
+
+    bash scripts/build-app.sh    # 编译到 build/Vermilion.app
+    bash scripts/try.sh          # 不用账号，由脚本假装 AI 修改
+    bash scripts/try-claude.sh   # 用真的 Claude Code
+    bash scripts/try-agy.sh      # 用真的 AGY
+    bash scripts/build-dmg.sh    # 做成 DMG
+
+测试：
 
     swift test
     node --test Tests/web/*.test.mjs
-    python3 Tests/scripts/test_integrate.py
+
+用到的开源组件和它们的许可在 [Resources/THIRD-PARTY-LICENSES.txt](Resources/THIRD-PARTY-LICENSES.txt)。
