@@ -8,16 +8,16 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 command -v agy >/dev/null || { echo "找不到 agy 命令"; exit 1; }
-zhupi="$root/build/Zhupi.app/Contents/Helpers/zhupi"
-[ -x "$zhupi" ] || { echo "先运行 bash scripts/build-app.sh"; exit 1; }
+vermilion="$root/build/Vermilion.app/Contents/Helpers/vermilion"
+[ -x "$vermilion" ] || { echo "先运行 bash scripts/build-app.sh"; exit 1; }
 
 folder="$root/build/试用/agy-$(date +%m%d-%H%M%S)"
 mkdir -p "$folder/.agents"
 git init -q "$folder"        # 自成一个仓库，AGY 不会把朱批的代码当成工作区
 cp -R "$root/integrations/agy/skills" "$folder/.agents/skills"
 
-# 启动 AGY 之前，先按它的办法问一遍 zhupi 有哪些工具。没答对就停在这里，不让用户白等一轮。
-python3 - "$zhupi" <<'PY'
+# 启动 AGY 之前，先按它的办法问一遍 vermilion 有哪些工具。没答对就停在这里，不让用户白等一轮。
+python3 - "$vermilion" <<'PY'
 import json, subprocess, sys
 meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": {"name": "try-agy", "version": "1"},
@@ -37,19 +37,19 @@ except subprocess.TimeoutExpired:
 except (OSError, ValueError, AttributeError) as error:
     problem = repr(error)
 if problem:
-    sys.exit("自检没过：zhupi mcp %s。请把下面的内容发回来。\n命令：%s mcp\n输出：%s\n错误：%s"
+    sys.exit("自检没过：vermilion mcp %s。请把下面的内容发回来。\n命令：%s mcp\n输出：%s\n错误：%s"
              % (problem, sys.argv[1], out.strip() or "无", err.strip() or "无"))
-print("自检通过：zhupi mcp 能正常应答。")
+print("自检通过：vermilion mcp 能正常应答。")
 PY
 
 # --settings 会不会整组替换 permissions，官方文档没说。所以先读出用户原有的规则，
 # 加上朱批再传进去，免得这次会话丢了用户设的禁止规则。读不懂就不传，由用户在弹窗上点。
-settings="$folder/.zhupi-settings.json"
-python3 - "$root/integrations/agy" "$folder" "$zhupi" "$settings" <<'PY'
+settings="$folder/.vermilion-settings.json"
+python3 - "$root/integrations/agy" "$folder" "$vermilion" "$settings" <<'PY'
 import json, os, sys
-source, folder, zhupi, target = sys.argv[1:]
+source, folder, vermilion, target = sys.argv[1:]
 config = json.load(open(os.path.join(source, "mcp_config.json"), encoding="utf-8"))
-config["mcpServers"]["zhupi"]["command"] = zhupi
+config["mcpServers"]["vermilion"]["command"] = vermilion
 with open(os.path.join(folder, ".agents", "mcp_config.json"), "w", encoding="utf-8") as out:
     json.dump(config, out, ensure_ascii=False, indent=2)
 
@@ -69,7 +69,7 @@ arguments=(--mode accept-edits)
 if [ -f "$settings" ]; then
   arguments+=(--settings "$settings")
 else
-  echo "读不懂 AGY 现有的设置，这次不预先许可。AGY 问能不能用 zhupi 时，选「允许」就行。"
+  echo "读不懂 AGY 现有的设置，这次不预先许可。AGY 问能不能用 vermilion 时，选「允许」就行。"
 fi
 
 # 按文件夹登记的 MCP 服务，AGY 要到第一轮开始后才去连，所以第一轮看不到工具，第二轮才有

@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const article = $("doc"), margin = $("margin"), tools = $("tools"), plus = $("plus"), outline = $("outline"), news = $("news");
 
 let outbox = null;       // commit() 期间，消息先攒着，一起返回给 Swift
-const post = (message) => (outbox ? outbox.push(message) : window.webkit.messageHandlers.zhupi.postMessage(JSON.stringify(message)));
+const post = (message) => (outbox ? outbox.push(message) : window.webkit.messageHandlers.vermilion.postMessage(JSON.stringify(message)));
 
 let map;                 // TextMap，和当前正文对应
 let origin;              // 源码的行，以及每一块在哪几行
@@ -62,7 +62,7 @@ const editor = createEditor(article, {
   imageSource(src) {
     if (/^data:image\//i.test(src)) return { url: src };
     if (/^https?:/i.test(src)) { try { return { remote: new URL(src).host }; } catch { return { remote: src }; } }
-    return { url: `zhupi-app://doc/${generation}?p=${encodeURIComponent(decode(src.split(/[?#]/)[0]))}` };
+    return { url: `vermilion-app://doc/${generation}?p=${encodeURIComponent(decode(src.split(/[?#]/)[0]))}` };
   },
   loadRemote: (url) => post({ type: "loadImage", url }),
   onLayout: () => layout(),
@@ -564,7 +564,7 @@ document.addEventListener("keydown", (e) => {
 
 // ---- 给 Swift 调用的接口 ----
 
-window.zhupi = {
+window.vermilion = {
   load(json) {
     const next = JSON.parse(json);
     const same = next.docId === docId;

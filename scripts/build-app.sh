@@ -1,5 +1,5 @@
 #!/bin/bash
-# 编译并组装 build/Zhupi.app。不安装软件，不写这个文件夹以外的地方。
+# 编译并组装 build/Vermilion.app。不安装软件，不写这个文件夹以外的地方。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -10,23 +10,23 @@ echo "正在编译，第一次大约要一两分钟……"
 swift build -c release 2>&1 | grep -v "ld: warning: search path '/Library/Developer/CommandLineTools/Developer/"
 bin="$(swift build -c release --show-bin-path)"
 
-app="build/Zhupi.app"
-next="build/.next/Zhupi.app"
+app="build/Vermilion.app"
+next="build/.next/Vermilion.app"
 rm -rf build/.next
 mkdir -p "$next/Contents/MacOS" "$next/Contents/Helpers" "$next/Contents/Resources"
-cp "$bin/ZhupiApp" "$next/Contents/MacOS/Zhupi"
-cp "$bin/zhupi" "$next/Contents/Helpers/zhupi"
+cp "$bin/VermilionApp" "$next/Contents/MacOS/Vermilion"
+cp "$bin/vermilion" "$next/Contents/Helpers/vermilion"
 cp -R Resources/web "$next/Contents/Resources/web"
 cp Resources/THIRD-PARTY-LICENSES.txt "$next/Contents/Resources/"
 cp Resources/Info.plist "$next/Contents/Info.plist"
 
 plutil -lint "$next/Contents/Info.plist"
-codesign --force --sign - "$next/Contents/Helpers/zhupi"
+codesign --force --sign - "$next/Contents/Helpers/vermilion"
 codesign --force --sign - "$next"
 codesign --verify --deep --strict "$next"
 
 # 旧版还开着就先关掉，不然系统会继续用旧的。批注是随写随存的，不会丢。
-if pkill -f "$PWD/$app/Contents/MacOS/Zhupi"; then echo "已关闭正在运行的旧版"; sleep 1; fi
+if pkill -f "$PWD/$app/Contents/MacOS/Vermilion"; then echo "已关闭正在运行的旧版"; sleep 1; fi
 rm -rf "$app"
 mv "$next" "$app"
 rm -rf build/.next

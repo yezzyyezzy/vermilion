@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "zhupi": {
+    "vermilion": {
       "type": "stdio",
-      "command": "/Applications/Zhupi.app/Contents/Helpers/zhupi",
+      "command": "/Applications/Vermilion.app/Contents/Helpers/vermilion",
       "args": ["mcp"],
       "timeout": 86400000
     }

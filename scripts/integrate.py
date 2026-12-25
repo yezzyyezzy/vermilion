@@ -21,8 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HOME = Path.home()
 # 测试时换个地方放应用。配置里写的始终是 integrations/ 里的路径。
-APP = Path(os.environ.get("ZHUPI_APPLICATIONS", "/Applications")) / "Zhupi.app"
-SKILL = "zhupi-review"
+APP = Path(os.environ.get("VERMILION_APPLICATIONS", "/Applications")) / "Vermilion.app"
+SKILL = "vermilion-review"
 STAMP = time.strftime("%Y%m%d-%H%M%S")
 
 
@@ -137,27 +137,27 @@ class Config:
 
     def put_server(self, value):
         servers = self.container(["mcpServers"], dict)
-        old = servers.get("zhupi")
+        old = servers.get("vermilion")
         if old == value:
             return
         if old is not None:
             if not ours(old):
-                raise Stop("%s 里已经有一个叫 zhupi 的服务，但不是朱批，没有改。" % self.shown)
+                raise Stop("%s 里已经有一个叫 vermilion 的服务，但不是朱批，没有改。" % self.shown)
             self.drop_server()
         at, missing = find(self.text, ["mcpServers"])
-        self.text = insert(self.text, at, *(("mcpServers", {"zhupi": value}) if missing else ("zhupi", value)))
-        self.want.setdefault("mcpServers", {})["zhupi"] = value
+        self.text = insert(self.text, at, *(("mcpServers", {"vermilion": value}) if missing else ("vermilion", value)))
+        self.want.setdefault("mcpServers", {})["vermilion"] = value
 
     def drop_server(self):
         servers = self.container(["mcpServers"], dict)
-        if "zhupi" not in servers:
+        if "vermilion" not in servers:
             return
-        if not ours(servers["zhupi"]):
-            raise Stop("%s 里叫 zhupi 的服务不是朱批，没有改。" % self.shown)
+        if not ours(servers["vermilion"]):
+            raise Stop("%s 里叫 vermilion 的服务不是朱批，没有改。" % self.shown)
         at, _ = find(self.text, ["mcpServers"])
         keys = [item[0] for item in children(self.text, at)[0]]
-        self.text = remove(self.text, at, keys.index("zhupi"))
-        del self.want["mcpServers"]["zhupi"]
+        self.text = remove(self.text, at, keys.index("vermilion"))
+        del self.want["mcpServers"]["vermilion"]
 
     def allow(self, rules):
         for rule in rules:
@@ -193,7 +193,7 @@ class Config:
             raise Stop("%s 刚刚被别的程序改过。请退出 Claude Code 和 AGY 后再运行一次。" % self.shown)
         note = "新建"
         if self.old is not None:
-            backup = Path("%s.zhupi-backup-%s" % (self.path, STAMP))
+            backup = Path("%s.vermilion-backup-%s" % (self.path, STAMP))
             shutil.copy2(self.path, backup)
             note = "备份在 %s" % short(backup)
         write(self.path, (self.bom + self.text).encode("utf-8"))
@@ -203,14 +203,14 @@ class Config:
 
 
 def ours(server):
-    return isinstance(server, dict) and str(server.get("command", "")).endswith("/Zhupi.app/Contents/Helpers/zhupi")
+    return isinstance(server, dict) and str(server.get("command", "")).endswith("/Vermilion.app/Contents/Helpers/vermilion")
 
 
 def write(path, content):
     """先写到旁边再换过去，中途断电也不会留下半个文件。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    handle, name = tempfile.mkstemp(dir=path.parent, prefix=".zhupi-")
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=".vermilion-")
     try:
         with os.fdopen(handle, "wb") as out:
             out.write(content)
@@ -230,10 +230,10 @@ def source(*parts):
 def targets():
     claude, gemini = HOME / ".claude", HOME / ".gemini"
     return [
-        {"server": (HOME / ".claude.json", source("claude-code", "mcp.json")["mcpServers"]["zhupi"]),
-         "allow": (claude / "settings.json", ["mcp__zhupi__request_review", "mcp__zhupi__get_review"]),
+        {"server": (HOME / ".claude.json", source("claude-code", "mcp.json")["mcpServers"]["vermilion"]),
+         "allow": (claude / "settings.json", ["mcp__vermilion__request_review", "mcp__vermilion__get_review"]),
          "skill": (claude / "skills" / SKILL, ROOT / "integrations/claude-code/skills" / SKILL / "SKILL.md")},
-        {"server": (gemini / "config/mcp_config.json", source("agy", "mcp_config.json")["mcpServers"]["zhupi"]),
+        {"server": (gemini / "config/mcp_config.json", source("agy", "mcp_config.json")["mcpServers"]["vermilion"]),
          "allow": (gemini / "antigravity-cli/settings.json", source("agy", "settings.json")["permissions"]["allow"]),
          "skill": (gemini / "config/skills" / SKILL, ROOT / "integrations/agy/skills" / SKILL / "SKILL.md")},
     ]
@@ -245,7 +245,7 @@ def put_skill(folder, origin):
         if place.read_bytes() == content:
             print("  不用改  %s" % short(place))
             return
-        shutil.copy2(place, "%s.zhupi-backup-%s" % (place, STAMP))
+        shutil.copy2(place, "%s.vermilion-backup-%s" % (place, STAMP))
     write(place, content)
     print("  已放好  %s" % short(place))
 
@@ -253,7 +253,7 @@ def put_skill(folder, origin):
 def drop_skill(folder):
     if folder.is_symlink() or not folder.is_dir():
         return
-    for file in [folder / "SKILL.md", *folder.glob("SKILL.md.zhupi-backup-*")]:
+    for file in [folder / "SKILL.md", *folder.glob("SKILL.md.vermilion-backup-*")]:
         if file.exists():
             file.unlink()
     if any(folder.iterdir()):
@@ -272,7 +272,7 @@ def running():
         pid, _, command = line.strip().partition(" ")
         command = command.strip()
         first = command.split(" ")[0]
-        if "/Zhupi.app/Contents/MacOS/Zhupi" in command:
+        if "/Vermilion.app/Contents/MacOS/Vermilion" in command:
             name = "朱批"
         elif re.search(r"/claude/versions/|/claude-code/[^ ]*(claude|cli\.js)\b", command) or os.path.basename(first) == "claude":
             name = "Claude Code"
@@ -314,15 +314,15 @@ def put_app(built):
         return
     if APP.exists():
         info = APP / "Contents/Info.plist"
-        if not info.exists() or b"local.zhupi.app" not in info.read_bytes():
+        if not info.exists() or b"io.github.yezzyyezzy.vermilion" not in info.read_bytes():
             raise Stop("%s 已经存在，但不是朱批，没有动它。" % APP)
     # 先在旁边放好、核对过，再换过去。
     try:
-        work = Path(tempfile.mkdtemp(dir=APP.parent, prefix=".zhupi-"))
+        work = Path(tempfile.mkdtemp(dir=APP.parent, prefix=".vermilion-"))
     except OSError as error:
         raise Stop("放不进 %s：%s" % (APP.parent, error))
     try:
-        fresh = work / "Zhupi.app"
+        fresh = work / "Vermilion.app"
         shutil.copytree(built, fresh, symlinks=True)
         if sys.platform == "darwin":
             subprocess.run(["codesign", "--verify", "--deep", "--strict", str(fresh)], check=True)
@@ -334,7 +334,7 @@ def put_app(built):
     print("  已放好  %s" % APP)
 
 
-def ask_zhupi(program):
+def ask_vermilion(program):
     """像两个命令行工具那样问一遍有哪些工具。"""
     asks = [{"id": 1, "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "install", "version": "1"}}},
@@ -352,8 +352,8 @@ def ask_zhupi(program):
 
 
 def install():
-    built = ROOT / "build/Zhupi.app"
-    if not (built / "Contents/Helpers/zhupi").exists():
+    built = ROOT / "build/Vermilion.app"
+    if not (built / "Contents/Helpers/vermilion").exists():
         raise Stop("还没有编译。先运行 bash scripts/build-app.sh")
     wait_until_quit()
     configs = []
@@ -369,13 +369,13 @@ def install():
     for config in configs:
         config.check()
     put_app(built)
-    ask_zhupi(APP / "Contents/Helpers/zhupi")
+    ask_vermilion(APP / "Contents/Helpers/vermilion")
     for target in targets():
         put_skill(*target["skill"])
     for config in configs:
         config.save()
     print("\n装好了。确认的办法：")
-    print("  分别打开 claude 和 agy，输入 /mcp，列表里的 zhupi 显示已连接，就是接上了")
+    print("  分别打开 claude 和 agy，输入 /mcp，列表里的 vermilion 显示已连接，就是接上了")
     print("撤销：bash \"%s\"" % (ROOT / "scripts/uninstall.sh"))
 
 
@@ -396,13 +396,13 @@ def uninstall():
         config.save()
     for target in targets():
         drop_skill(target["skill"][0])
-    cache = HOME / ".gemini/antigravity-cli/mcp/zhupi"   # AGY 自己记下的工具说明
+    cache = HOME / ".gemini/antigravity-cli/mcp/vermilion"   # AGY 自己记下的工具说明
     if cache.is_dir() and not cache.is_symlink():
         shutil.rmtree(cache)
         print("  已删除  %s" % short(cache))
     print("\n已撤销，Claude Code 和 AGY 都不再连接朱批。")
     print("应用还在 %s，不想要就拖进废纸篓。" % APP)
-    print("批注记录还在 ~/Library/Application Support/Zhupi，要不要删由你决定。")
+    print("批注记录还在 ~/Library/Application Support/Vermilion，要不要删由你决定。")
 
 
 if __name__ == "__main__":

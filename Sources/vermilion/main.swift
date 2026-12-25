@@ -1,12 +1,12 @@
 import Foundation
-import ZhupiCore
+import VermilionCore
 
 let usage = """
 用法：
-  zhupi review <文件>... [--note 文字] [--previous 会话ID] [--replies 回应.json] [--wait 秒] [--json]
-  zhupi result <会话ID 或文件> [--json]
-  zhupi open <文件>
-  zhupi mcp
+  vermilion review <文件>... [--note 文字] [--previous 会话ID] [--replies 回应.json] [--wait 秒] [--json]
+  vermilion result <会话ID 或文件> [--json]
+  vermilion open <文件>
+  vermilion mcp
 
 review  打开朱批请用户审阅，一直等到有结论。可以写几份文件，一起审
 result  立即取回某次审阅的结果
@@ -60,21 +60,21 @@ func openInApp(_ target: String) throws {
     let helper = Bundle.main.executableURL?.resolvingSymlinksInPath()
     let bundle = helper?.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let environment = ProcessInfo.processInfo.environment
-    process.executableURL = URL(fileURLWithPath: environment["ZHUPI_OPEN"] ?? "/usr/bin/open")
+    process.executableURL = URL(fileURLWithPath: environment["VERMILION_OPEN"] ?? "/usr/bin/open")
     if let bundle, bundle.pathExtension == "app" {
         process.arguments = ["-a", bundle.path, target]
     } else {
-        process.arguments = ["-b", "local.zhupi.app", target]
+        process.arguments = ["-b", "io.github.yezzyyezzy.vermilion", target]
     }
     process.standardOutput = FileHandle.standardError
-    do { try process.run() } catch { throw ZhupiError.system("打不开朱批：\(error.localizedDescription)") }
+    do { try process.run() } catch { throw VermilionError.system("打不开朱批：\(error.localizedDescription)") }
     process.waitUntilExit()
-    guard process.terminationStatus == 0 else { throw ZhupiError.system("打不开朱批，open 的退出码是 \(process.terminationStatus)") }
+    guard process.terminationStatus == 0 else { throw VermilionError.system("打不开朱批，open 的退出码是 \(process.terminationStatus)") }
 }
 
 func loadReplies(_ path: String) throws -> [Reply] {
     let data: Data
-    do { data = try Data(contentsOf: URL(fileURLWithPath: path)) } catch { throw ZhupiError.fileNotFound(path) }
+    do { data = try Data(contentsOf: URL(fileURLWithPath: path)) } catch { throw VermilionError.fileNotFound(path) }
     do { return try JSONDecoder().decode([Reply].self, from: data) } catch {
         fail("回应文件的格式不对：\(path)", code: 2)
     }
@@ -94,7 +94,7 @@ func review(_ arguments: [String]) throws {
         timeout = seconds
     }
     let store = SessionStore.standard()
-    let session = try store.open(paths: files, client: "zhupi", note: options["--note"],
+    let session = try store.open(paths: files, client: "vermilion", note: options["--note"],
                                  previousSessionId: options["--previous"],
                                  replies: options["--replies"].map(loadReplies) ?? [])
     // 先写心跳再打开应用，应用一出来就知道有人在等。
@@ -141,7 +141,7 @@ func result(_ arguments: [String]) throws {
     if SessionStore.normalizedID(target) != nil {
         session = try store.session(id: target)
     } else {
-        guard let found = store.latest(path: try resolveRealPath(target)) else { throw ZhupiError.sessionNotFound(target) }
+        guard let found = store.latest(path: try resolveRealPath(target)) else { throw VermilionError.sessionNotFound(target) }
         session = found
     }
     guard let result = store.result(session) else {

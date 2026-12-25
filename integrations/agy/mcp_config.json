@@ -1,7 +1,7 @@
 {
   "mcpServers": {
-    "zhupi": {
-      "command": "/Applications/Zhupi.app/Contents/Helpers/zhupi",
+    "vermilion": {
+      "command": "/Applications/Vermilion.app/Contents/Helpers/vermilion",
       "args": ["mcp"],
       "timeoutSeconds": 86400,
       "tools": { "request_review": { "eager": true }, "get_review": { "eager": true } }

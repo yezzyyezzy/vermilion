@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
-import ZhupiCore
+import VermilionCore
 
 /// 和 theme.css 里的颜色一致。红色只用在「完成」按钮和删除线上。
 enum Palette {

@@ -11,7 +11,7 @@ public struct Session: Equatable, Sendable {
 
     // 第一份文件叫 draft.json，后面的叫 draft-2.json、draft-3.json。
     func draftURL(_ file: Int = 0) -> URL { numbered("draft", file, "json") }
-    /// 送审时的原文，zhupi 写。
+    /// 送审时的原文，vermilion 写。
     func snapshotURL(_ file: Int = 0) -> URL { numbered("snapshot", file, "md") }
     /// 用户点完成时看到的内容，应用写。之后的改动都和它比。
     func reviewedURL(_ file: Int = 0) -> URL { numbered("reviewed", file, "md") }
@@ -21,7 +21,7 @@ public struct Session: Equatable, Sendable {
     }
 }
 
-/// 会话文件夹。每个文件只有一个写入方：request、waiter、snapshot 归 zhupi，draft、reviewed、result 归应用。
+/// 会话文件夹。每个文件只有一个写入方：request、waiter、snapshot 归 vermilion，draft、reviewed、result 归应用。
 public struct SessionStore: Sendable {
     public static let retention: TimeInterval = 30 * 24 * 3600
 
@@ -29,13 +29,30 @@ public struct SessionStore: Sendable {
 
     public init(root: URL) { self.root = root }
 
-    /// ZHUPI_HOME 只给测试用。应用由系统启动，看不到终端里的环境变量。
+    /// VERMILION_HOME 只给测试用。应用由系统启动，看不到终端里的环境变量。
     public static func standard() -> SessionStore {
-        if let override = ProcessInfo.processInfo.environment["ZHUPI_HOME"], !override.isEmpty {
+        if let override = ProcessInfo.processInfo.environment["VERMILION_HOME"], !override.isEmpty {
             return SessionStore(root: URL(fileURLWithPath: override).appendingPathComponent("sessions"))
         }
-        return SessionStore(root: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Zhupi/sessions"))
+        let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        let store = SessionStore(root: support.appendingPathComponent("Vermilion/sessions"))
+        store.adopt(from: support.appendingPathComponent("Zhupi/sessions"))
+        return store
+    }
+
+    /// 应用原来叫 Zhupi。把那时的会话搬过来，还有人在等的先不动，下次启动再搬。
+    func adopt(from old: URL, now: Date = Date()) {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: old.path) else { return }
+        try? makePrivateDirectory(root)
+        for session in SessionStore(root: old).all() {
+            if let waiter = waiter(session), waiter.isConnected(now: now) || waiter.isServing(now: now) { continue }
+            try? manager.moveItem(at: session.directory, to: root.appendingPathComponent(session.id))
+        }
+        // 都搬完了才删旧文件夹。里面还有别的东西就留着。
+        guard (try? manager.contentsOfDirectory(atPath: old.path))?.allSatisfy({ $0 == ".lock" }) == true else { return }
+        try? manager.removeItem(at: old)
+        rmdir(old.deletingLastPathComponent().path)
     }
 
     /// 只接受 UUID，所以会话 ID 永远拼不出别的路径。
@@ -46,10 +63,10 @@ public struct SessionStore: Sendable {
     // MARK: 读
 
     public func session(id raw: String) throws -> Session {
-        guard let id = SessionStore.normalizedID(raw) else { throw ZhupiError.invalidSessionID(raw) }
+        guard let id = SessionStore.normalizedID(raw) else { throw VermilionError.invalidSessionID(raw) }
         let directory = root.appendingPathComponent(id)
         guard let request = JSONFile.read(SessionRequest.self, from: directory.appendingPathComponent("request.json")),
-              request.sessionId == id else { throw ZhupiError.sessionNotFound(raw) }
+              request.sessionId == id else { throw VermilionError.sessionNotFound(raw) }
         return Session(directory: directory, request: request)
     }
 
@@ -81,9 +98,9 @@ public struct SessionStore: Sendable {
         let sessions = all()
         return sessions.enumerated().filter { index, session in
             guard waiter(session)?.isServing(now: now) == true, result(session)?.outcome == .changesRequested else { return false }
-            return !sessions[(index + 1)...].contains {
-                $0.request.previousSessionId == session.id || !Set($0.request.paths).isDisjoint(with: session.request.paths)
-            }
+            // 时间只记到秒，同一秒建的分不出先后，所以接着这一轮的另外认。
+            return !sessions.contains { $0.request.previousSessionId == session.id }
+                && !sessions[(index + 1)...].contains { !Set($0.request.paths).isDisjoint(with: session.request.paths) }
         }.map(\.element)
     }
 
@@ -104,7 +121,7 @@ public struct SessionStore: Sendable {
         (try? MarkdownFile.load(session.reviewedURL(file).path))?.text
     }
 
-    // MARK: zhupi 写
+    // MARK: vermilion 写
 
     /// 其中任何一份文件有未完成的会话就接着用，把没有的文件加进去；否则新建。
     public func open(paths: [String], client: String, note: String? = nil, previousSessionId: String? = nil,
@@ -115,11 +132,11 @@ public struct SessionStore: Sendable {
             guard !files.contains(where: { $0.path == real }) else { continue }
             files.append(FileReference(path: real, contentHash: try MarkdownFile.load(real).contentHash))
         }
-        guard !files.isEmpty else { throw ZhupiError.system("没有写要审的文件") }
-        guard files.count <= SessionRequest.maxFiles else { throw ZhupiError.system("一次最多审 \(SessionRequest.maxFiles) 份文件") }
+        guard !files.isEmpty else { throw VermilionError.system("没有写要审的文件") }
+        guard files.count <= SessionRequest.maxFiles else { throw VermilionError.system("一次最多审 \(SessionRequest.maxFiles) 份文件") }
         var previous: String?
         if let raw = previousSessionId {
-            guard let id = SessionStore.normalizedID(raw) else { throw ZhupiError.invalidSessionID(raw) }
+            guard let id = SessionStore.normalizedID(raw) else { throw VermilionError.invalidSessionID(raw) }
             previous = id
         }
 
@@ -178,7 +195,7 @@ public struct SessionStore: Sendable {
     }
 
     public func save(_ result: ReviewResult, for session: Session) throws {
-        guard !isFinished(session) else { throw ZhupiError.alreadyFinished }
+        guard !isFinished(session) else { throw VermilionError.alreadyFinished }
         try JSONFile.write(result, to: session.resultURL)
     }
 
@@ -189,14 +206,14 @@ public struct SessionStore: Sendable {
                                                 attributes: [.posixPermissions: 0o700])
     }
 
-    /// 几个 zhupi 同时启动时，查找和新建必须一起完成。
+    /// 几个 vermilion 同时启动时，查找和新建必须一起完成。
     private func locked<T>(_ body: () throws -> T) throws -> T {
         try makePrivateDirectory(root)
         let descriptor = Foundation.open(root.appendingPathComponent(".lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { throw ZhupiError.system("打不开会话目录：\(root.path)") }
+        guard descriptor >= 0 else { throw VermilionError.system("打不开会话目录：\(root.path)") }
         defer { close(descriptor) }
         while flock(descriptor, LOCK_EX) != 0 {
-            guard errno == EINTR else { throw ZhupiError.system("锁不住会话目录：\(root.path)") }
+            guard errno == EINTR else { throw VermilionError.system("锁不住会话目录：\(root.path)") }
         }
         return try body()
     }

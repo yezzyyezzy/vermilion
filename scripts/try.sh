@@ -4,9 +4,9 @@
 #   bash scripts/try.sh 文件.md ...  审自己的文件，脚本不会改它们
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-zhupi="$root/build/Zhupi.app/Contents/Helpers/zhupi"
+vermilion="$root/build/Vermilion.app/Contents/Helpers/vermilion"
 
-if [ $# -gt 0 ]; then exec "$zhupi" review "$@"; fi
+if [ $# -gt 0 ]; then exec "$vermilion" review "$@"; fi
 
 folder="$root/build/试用/$(date +%m%d-%H%M%S)"
 mkdir -p "$folder"
@@ -15,7 +15,7 @@ list="$folder/演练清单.md"
 cp "$root/samples/示例报告.md" "$report"
 cp "$root/samples/演练清单.md" "$list"
 
-result="$("$zhupi" review "$report" "$list" --note "两份文件各批一处，然后点右上角的「完成」，选「要求修改」")"
+result="$("$vermilion" review "$report" "$list" --note "两份文件各批一处，然后点右上角的「完成」，选「要求修改」")"
 echo "$result"
 case "$result" in *"审阅结果：需要修改"*) ;; *) exit 0 ;; esac
 session="$(echo "$result" | sed -n 's/^会话：//p' | head -1)"
@@ -33,4 +33,4 @@ sleep 3
 
 echo
 echo "改完了，再次送审。"
-"$zhupi" review "$report" "$list" --previous "$session" --note "改好了，请看绿线标出的地方"
+"$vermilion" review "$report" "$list" --previous "$session" --note "改好了，请看绿线标出的地方"

@@ -1,11 +1,11 @@
 import AppKit
 import WebKit
-import ZhupiCore
+import VermilionCore
 
 /// 装着正文的 WKWebView，以及它和 Swift 之间的全部通信。
 @MainActor
 final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKURLSchemeHandler {
-    private static let scheme = "zhupi-app"
+    private static let scheme = "vermilion-app"
     private static let pageFiles = [
         "index.html": "text/html", "theme.css": "text/css", "renderer.bundle.js": "text/javascript",
     ]
@@ -21,7 +21,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(self, forURLScheme: WebBridge.scheme)
-        configuration.userContentController.add(self, name: "zhupi")
+        configuration.userContentController.add(self, name: "vermilion")
         view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
         view.underPageBackgroundColor = Palette.paperColor
@@ -38,7 +38,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     /// 参数通过 arguments 传，不拼进脚本。
     func call(_ function: String, _ argument: Any, _ second: Any = "", completion: ((String?) -> Void)? = nil) {
         view.callAsyncJavaScript(
-            "const r = window.zhupi[name](first, second); return typeof r === 'string' ? r : '';",
+            "const r = window.vermilion[name](first, second); return typeof r === 'string' ? r : '';",
             arguments: ["name": function, "first": argument, "second": second],
             in: nil, in: .page
         ) { result in

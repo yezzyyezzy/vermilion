@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import ZhupiCore
+@testable import VermilionCore
 
 @Suite struct OpenReviewTests {
     let box: Sandbox
@@ -66,7 +66,7 @@ import Testing
         #expect(second.id == first.id && second.request.paths == [a, b])
         open.refreshRequest()
         #expect(open.documents.map(\.path) == [a, b])
-        #expect(throws: ZhupiError.self) { try box.store.open(paths: [], client: "x") }
+        #expect(throws: VermilionError.self) { try box.store.open(paths: [], client: "x") }
     }
 
     @Test func watchingTheRevision() throws {
@@ -114,7 +114,7 @@ import Testing
     }
 
     @Test func otherEndings() throws {
-        let terminal = try box.store.open(path: try box.write("a.md", "甲"), client: "zhupi")
+        let terminal = try box.store.open(path: try box.write("a.md", "甲"), client: "vermilion")
         let open = OpenReview(session: terminal, store: box.store)
         try open.finish(.changesRequested)
         #expect(open.status() == "批注已送回终端，文件一有改动就会显示在这里")
@@ -128,7 +128,7 @@ import Testing
 
     @Test func readsVersionOne() throws {
         let id = UUID().uuidString, folder = "home/sessions/\(id)/"
-        try box.write(folder + "request.json", #"{"schemaVersion":1,"sessionId":"\#(id)","path":"/x/a.md","contentHash":"sha256:0","client":"zhupi","note":null,"previousSessionId":null,"replies":[],"createdAt":"2026-12-25T00:00:00Z"}"#)
+        try box.write(folder + "request.json", #"{"schemaVersion":1,"sessionId":"\#(id)","path":"/x/a.md","contentHash":"sha256:0","client":"vermilion","note":null,"previousSessionId":null,"replies":[],"createdAt":"2026-12-25T00:00:00Z"}"#)
         try box.write(folder + "result.json", #"{"schemaVersion":1,"sessionId":"\#(id)","path":"/x/a.md","outcome":"approved","overallComment":"","userEditedFile":true,"annotations":[],"completedAt":"2026-12-25T00:00:00Z"}"#)
         let session = try box.store.session(id: id)
         #expect(session.request.paths == ["/x/a.md"])

@@ -79,7 +79,7 @@ public final class Review {
 
     public func update(id: String, kind: AnnotationKind, text: String, isDraft: Bool) throws {
         guard let index = draft.items.firstIndex(where: { $0.annotation.id == id }) else {
-            throw ZhupiError.annotationNotFound(id)
+            throw VermilionError.annotationNotFound(id)
         }
         draft.composing = nil
         try Review.fill(&draft.items[index].annotation, kind: kind, text: text)
@@ -98,7 +98,7 @@ public final class Review {
             draft.composing = nil
         } else if let id {
             guard var item = draft.items.first(where: { $0.annotation.id == id }) else {
-                throw ZhupiError.annotationNotFound(id)
+                throw VermilionError.annotationNotFound(id)
             }
             try Review.fill(&item.annotation, kind: kind, text: text)
             draft.composing = Composing(id: id, item: item)
@@ -137,7 +137,7 @@ public final class Review {
 
     private static func fill(_ annotation: inout Annotation, kind: AnnotationKind, text: String) throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard kind == .delete || !trimmed.isEmpty else { throw ZhupiError.emptyAnnotation }
+        guard kind == .delete || !trimmed.isEmpty else { throw VermilionError.emptyAnnotation }
         annotation.kind = kind
         annotation.body = kind == .replace ? "" : trimmed
         annotation.replacement = kind == .replace ? trimmed : nil
@@ -149,7 +149,7 @@ public final class Review {
                                     sourceExcerpt: "", body: "", replacement: nil, orphaned: false)
         try Review.fill(&annotation, kind: kind, text: text)
         guard let rendered, let range = rendered.trimmed(start, end), rendered.anchor(&annotation, at: range) else {
-            throw ZhupiError.invalidRange
+            throw VermilionError.invalidRange
         }
         return DraftItem(annotation: annotation, isDraft: isDraft, start: range.lowerBound, end: range.upperBound, createdAt: Date())
     }

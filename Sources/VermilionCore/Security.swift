@@ -1,12 +1,12 @@
 import Foundation
 
-/// zhupi://session/<UUID>。任何网页都能触发这种链接，所以只认会话 ID，不认路径和参数。
+/// vermilion://session/<UUID>。任何网页都能触发这种链接，所以只认会话 ID，不认路径和参数。
 public enum SessionLink {
-    public static func url(sessionID: String) -> URL { URL(string: "zhupi://session/\(sessionID)")! }
+    public static func url(sessionID: String) -> URL { URL(string: "vermilion://session/\(sessionID)")! }
 
     public static func sessionID(from url: URL) -> String? {
         let text = url.absoluteString
-        let prefix = "zhupi://session/"
+        let prefix = "vermilion://session/"
         guard text.lowercased().hasPrefix(prefix) else { return nil }
         return SessionStore.normalizedID(String(text.dropFirst(prefix.count)))
     }

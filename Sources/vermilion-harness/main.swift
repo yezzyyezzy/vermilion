@@ -1,8 +1,8 @@
-// 只在 Linux 上测试用：代替 ZhupiApp，把真正的 WebKit 页面接到 ZhupiCore。
+// 只在 Linux 上测试用：代替 VermilionApp，把真正的 WebKit 页面接到 VermilionCore。
 // 标准输入每行一条 JSON：{"open":ID} {"message":"网页消息"} {"poll":true} {"file":1} {"unlock":true} {"finish":"approved","comment":""}
 // 标准输出每行一条：{"function":…,"argument":…} 或 {"done":true} 或 {"error":…}
 import Foundation
-import ZhupiCore
+import VermilionCore
 
 struct Command: Decodable {
     var open: String?, message: String?, messages: String?, poll: Bool?, file: Int?, unlock: Bool?
@@ -24,7 +24,7 @@ while let line = readLine() {
             review = OpenReview(session: try store.session(id: id), store: store, showing: review?.current.path)
             call = try review!.current.load(force: true)
         } else if let json = command.message {
-            guard let message = WebMessage.decode(json) else { throw ZhupiError.system("看不懂的消息：\(json.prefix(200))") }
+            guard let message = WebMessage.decode(json) else { throw VermilionError.system("看不懂的消息：\(json.prefix(200))") }
             call = try review?.current.handle(message)
         } else if let json = command.messages {
             for message in WebMessage.decodeList(json)! { call = try review?.current.handle(message) }

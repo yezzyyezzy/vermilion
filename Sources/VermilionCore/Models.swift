@@ -2,7 +2,7 @@ import Foundation
 
 public let currentSchemaVersion = 2
 
-public enum ZhupiError: Error, Equatable, CustomStringConvertible {
+public enum VermilionError: Error, Equatable, CustomStringConvertible {
     case fileNotFound(String)
     case notAFile(String)
     case notUTF8(String)
@@ -72,7 +72,7 @@ public struct FileReference: Codable, Equatable, Sendable {
     public var contentHash: String
 }
 
-/// request.json，只由 zhupi 写。一次请求可以带几份文件，顺序不变，只会往后加。
+/// request.json，只由 vermilion 写。一次请求可以带几份文件，顺序不变，只会往后加。
 public struct SessionRequest: Codable, Equatable, Sendable {
     public static let maxFiles = 20
 
@@ -132,7 +132,7 @@ public struct SessionRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// waiter.json，只由 zhupi 写。每 5 秒更新一次，正常退出时把 waiting 改成 false。
+/// waiter.json，只由 vermilion 写。每 5 秒更新一次，正常退出时把 waiting 改成 false。
 /// 结果送回以后，MCP 服务还活着就继续写心跳，serving 为 true，应用据此知道对方还在。
 public struct Waiter: Codable, Equatable, Sendable {
     public static let staleAfter: TimeInterval = 20
@@ -293,11 +293,14 @@ public struct ReviewResult: Codable, Equatable, Sendable {
     }
 }
 
+/// 在终端里直接运行 `vermilion review` 的。改名以前的会话里写的是 zhupi。
+func isTerminal(client: String) -> Bool { ["vermilion", "zhupi"].contains(client) }
+
 /// 界面上怎么称呼等待的一方。
 public func displayName(client: String) -> String {
     let name = client.lowercased()
     if name.hasPrefix("claude") { return "Claude Code" }
     if name.hasPrefix("antigravity") || name.hasPrefix("agy") { return "AGY" }
-    if name == "zhupi" { return "终端" }
+    if isTerminal(client: client) { return "终端" }
     return client
 }

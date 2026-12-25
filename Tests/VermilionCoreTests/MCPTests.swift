@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import ZhupiCore
+@testable import VermilionCore
 
 private final class Client: @unchecked Sendable {
     let box: Sandbox
@@ -41,7 +41,7 @@ private final class Client: @unchecked Sendable {
             if let found { return found }
             usleep(10_000)
         }
-        throw ZhupiError.system("等不到")
+        throw VermilionError.system("等不到")
     }
 
     func answer(_ id: Int) throws -> [String: Any] { try wait { lines.first { $0["id"] as? Int == id } } }

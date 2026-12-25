@@ -1,12 +1,12 @@
 import Foundation
-@testable import ZhupiCore
+@testable import VermilionCore
 
 final class Sandbox {
     let root: URL
     let store: SessionStore
 
     init() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("zhupi-test-\(UUID().uuidString)")
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("vermilion-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         root = URL(fileURLWithPath: try resolveRealPath(base.path))
         store = SessionStore(root: root.appendingPathComponent("home/sessions"))

@@ -1,6 +1,6 @@
 """install.sh 和 uninstall.sh 的测试。全部在临时文件夹里，用假的用户文件夹、假的 ps 和假的应用。
     python3 Tests/scripts/test_integrate.py
-想用真的 zhupi 自检，把它的路径放进 ZHUPI_BINARY。
+想用真的 vermilion 自检，把它的路径放进 VERMILION_BINARY。
 """
 import json
 import os
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FAKE_ZHUPI = '''#!/usr/bin/env python3
+FAKE_VERMILION = '''#!/usr/bin/env python3
 import json, sys
 for line in sys.stdin:
     ask = json.loads(line)
@@ -20,7 +20,7 @@ for line in sys.stdin:
         print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": {"tools": tools}}))
 '''
 FILES = [".claude.json", ".claude/settings.json", ".gemini/config/mcp_config.json", ".gemini/antigravity-cli/settings.json"]
-SKILLS = [".claude/skills/zhupi-review", ".gemini/config/skills/zhupi-review"]
+SKILLS = [".claude/skills/vermilion-review", ".gemini/config/skills/vermilion-review"]
 
 
 class Integrate(unittest.TestCase):
@@ -32,15 +32,15 @@ class Integrate(unittest.TestCase):
             folder.mkdir()
         for part in ("scripts", "integrations"):
             shutil.copytree(ROOT / part, self.root / part, ignore=shutil.ignore_patterns("__pycache__"))
-        contents = self.root / "build/Zhupi.app/Contents"
+        contents = self.root / "build/Vermilion.app/Contents"
         (contents / "Helpers").mkdir(parents=True)
-        (contents / "Info.plist").write_text("<string>local.zhupi.app</string>")
-        self.helper = contents / "Helpers/zhupi"
-        real = os.environ.get("ZHUPI_BINARY")
+        (contents / "Info.plist").write_text("<string>io.github.yezzyyezzy.vermilion</string>")
+        self.helper = contents / "Helpers/vermilion"
+        real = os.environ.get("VERMILION_BINARY")
         if real:
             shutil.copy2(real, self.helper)
         else:
-            self.helper.write_text(FAKE_ZHUPI)
+            self.helper.write_text(FAKE_VERMILION)
         self.helper.chmod(0o755)
         self.fake("codesign", "exit 0")
         self.fake("ps", "echo '  1 /sbin/launchd'")
@@ -53,7 +53,7 @@ class Integrate(unittest.TestCase):
     def run_script(self, name, ok=True):
         done = subprocess.run(["bash", str(self.root / "scripts" / name)], stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              env={**os.environ, "HOME": str(self.home), "ZHUPI_APPLICATIONS": str(self.apps),
+                              env={**os.environ, "HOME": str(self.home), "VERMILION_APPLICATIONS": str(self.apps),
                                    "PATH": "%s:%s" % (self.box / "bin", os.environ["PATH"])})
         text = done.stdout.decode()
         self.assertEqual(done.returncode == 0, ok, text)
@@ -75,15 +75,15 @@ class Integrate(unittest.TestCase):
 
     def check_installed(self):
         for name in (FILES[0], FILES[2]):
-            self.assertEqual(self.load(name)["mcpServers"]["zhupi"]["command"],
-                             "/Applications/Zhupi.app/Contents/Helpers/zhupi")
+            self.assertEqual(self.load(name)["mcpServers"]["vermilion"]["command"],
+                             "/Applications/Vermilion.app/Contents/Helpers/vermilion")
         allow = self.load(FILES[1])["permissions"]["allow"]
-        for tool in ("mcp__zhupi__request_review", "mcp__zhupi__get_review"):
+        for tool in ("mcp__vermilion__request_review", "mcp__vermilion__get_review"):
             self.assertEqual(allow.count(tool), 1)
-        self.assertEqual(self.load(FILES[3])["permissions"]["allow"].count("mcp(zhupi/*)"), 1)
+        self.assertEqual(self.load(FILES[3])["permissions"]["allow"].count("mcp(vermilion/*)"), 1)
         for folder in SKILLS:
             self.assertTrue((self.home / folder / "SKILL.md").exists())
-        self.assertTrue((self.apps / "Zhupi.app/Contents/Helpers/zhupi").exists())
+        self.assertTrue((self.apps / "Vermilion.app/Contents/Helpers/vermilion").exists())
 
     def test_nothing_there_and_twice(self):
         self.run_script("install.sh")
@@ -116,7 +116,7 @@ class Integrate(unittest.TestCase):
         self.assertNotIn(b"\n", files[1].read_bytes())
         self.assertEqual(files[2].read_bytes().count(b"\n"), files[2].read_bytes().count(b"\r\n"))
         for file, text in zip(files, shapes):
-            backups = list(file.parent.glob(file.name + ".zhupi-backup-*"))
+            backups = list(file.parent.glob(file.name + ".vermilion-backup-*"))
             self.assertEqual([b.read_bytes() for b in backups], [text.encode()])
         self.run_script("uninstall.sh")
         for file, text in zip(files, shapes):
@@ -142,7 +142,7 @@ class Integrate(unittest.TestCase):
 
     def test_stops_before_touching_anything(self):
         wrong = [(FILES[1], '{\n  // 注释\n  "a": 1\n}'), (FILES[3], '{"a": 1,}'), (FILES[1], '{"permissions": {"allow": "all"}}'),
-                 (FILES[0], '{"mcpServers": {"zhupi": {"command": "/别的/zhupi"}}}'), (FILES[2], "[]")]
+                 (FILES[0], '{"mcpServers": {"vermilion": {"command": "/别的/vermilion"}}}'), (FILES[2], "[]")]
         for name, text in wrong:
             with self.subTest(text):
                 file = self.put(name, text)
@@ -154,7 +154,7 @@ class Integrate(unittest.TestCase):
     def test_stops_while_the_tools_run(self):
         for command, name in (("claude --resume", "Claude Code"), ("/Users/a/.local/bin/agy", "AGY"),
                               ("/Users/a/.local/share/claude/versions/2.1.358 -c", "Claude Code"),
-                              ("/x/build/Zhupi.app/Contents/MacOS/Zhupi", "朱批")):
+                              ("/x/build/Vermilion.app/Contents/MacOS/Vermilion", "朱批")):
             self.fake("ps", "echo '  77 %s'" % command)
             self.assertIn(name + "（进程 77）", self.run_script("install.sh", ok=False))
             self.assertEqual(self.snapshot(), {})
@@ -163,20 +163,20 @@ class Integrate(unittest.TestCase):
             self.run_script("install.sh")
 
     def test_old_service_and_old_app_are_updated(self):
-        self.put(FILES[0], '{"mcpServers": {"zhupi": {"command": "/旧/Zhupi.app/Contents/Helpers/zhupi"}, "b": {}}}')
+        self.put(FILES[0], '{"mcpServers": {"vermilion": {"command": "/旧/Vermilion.app/Contents/Helpers/vermilion"}, "b": {}}}')
         self.put(SKILLS[1] + "/SKILL.md", "旧的")
         self.run_script("install.sh")
         self.check_installed()
-        with open(self.root / "build/Zhupi.app/Contents/Info.plist", "a") as file:
+        with open(self.root / "build/Vermilion.app/Contents/Info.plist", "a") as file:
             file.write("新版")
         self.run_script("install.sh")
-        self.assertIn("新版", (self.apps / "Zhupi.app/Contents/Info.plist").read_text())
-        self.assertEqual(os.listdir(self.apps), ["Zhupi.app"])
+        self.assertIn("新版", (self.apps / "Vermilion.app/Contents/Info.plist").read_text())
+        self.assertEqual(os.listdir(self.apps), ["Vermilion.app"])
 
     def test_foreign_app_and_broken_app(self):
-        (self.apps / "Zhupi.app").mkdir()
+        (self.apps / "Vermilion.app").mkdir()
         self.run_script("install.sh", ok=False)
-        (self.apps / "Zhupi.app").rmdir()
+        (self.apps / "Vermilion.app").rmdir()
         self.helper.write_text("#!/bin/bash\nexit 1\n")
         self.assertIn("还没有改任何配置", self.run_script("install.sh", ok=False))
         self.assertEqual(list(self.home.iterdir()), [])
@@ -188,7 +188,7 @@ class Integrate(unittest.TestCase):
         link.symlink_to(real)
         self.run_script("install.sh")
         self.assertTrue(link.is_symlink())
-        self.assertIn("mcp__zhupi__get_review", real.read_text())
+        self.assertIn("mcp__vermilion__get_review", real.read_text())
 
 
 if __name__ == "__main__":

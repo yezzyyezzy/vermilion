@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import ZhupiCore
+@testable import VermilionCore
 
 @Suite struct SessionTests {
     let box: Sandbox
@@ -64,11 +64,11 @@ import Testing
     }
 
     @Test func rejectsBadFiles() throws {
-        #expect(throws: ZhupiError.self) { try box.store.open(path: box.root.path, client: "a") }
-        #expect(throws: ZhupiError.self) { try box.store.open(path: box.root.path + "/none.md", client: "a") }
+        #expect(throws: VermilionError.self) { try box.store.open(path: box.root.path, client: "a") }
+        #expect(throws: VermilionError.self) { try box.store.open(path: box.root.path + "/none.md", client: "a") }
         let bad = box.root.appendingPathComponent("bad.md")
         try Data([0xFF, 0xFE, 0x00]).write(to: bad)
-        #expect(throws: ZhupiError.notUTF8(bad.path)) { try box.store.open(path: bad.path, client: "a") }
+        #expect(throws: VermilionError.notUTF8(bad.path)) { try box.store.open(path: bad.path, client: "a") }
     }
 
     @Test func cleanupKeepsUnfinishedSessions() throws {
@@ -92,7 +92,7 @@ import Testing
             Issue.record("没有拿到结果"); return
         }
         #expect(r.outcome == .approved)
-        #expect(throws: ZhupiError.alreadyFinished) { try finish(s) }
+        #expect(throws: VermilionError.alreadyFinished) { try finish(s) }
     }
 
     @Test func heartbeatGoesStale() {
@@ -111,22 +111,22 @@ import Testing
     @Test func sessionLinks() {
         let id = "6F1C2C0E-6C0B-4C0E-9B57-0B7B3F0C7A11"
         #expect(SessionLink.sessionID(from: SessionLink.url(sessionID: id)) == id)
-        #expect(SessionLink.sessionID(from: URL(string: "zhupi://session/\(id.lowercased())")!) == id)
-        for bad in ["zhupi://session/../../etc", "zhupi://session/\(id)/x", "zhupi://session/\(id)?path=/etc/passwd",
-                    "zhupi://open/\(id)", "zhupi:///etc/passwd", "https://session/\(id)", "zhupi://session/"] {
+        #expect(SessionLink.sessionID(from: URL(string: "vermilion://session/\(id.lowercased())")!) == id)
+        for bad in ["vermilion://session/../../etc", "vermilion://session/\(id)/x", "vermilion://session/\(id)?path=/etc/passwd",
+                    "vermilion://open/\(id)", "vermilion:///etc/passwd", "https://session/\(id)", "vermilion://session/"] {
             #expect(SessionLink.sessionID(from: URL(string: bad)!) == nil, "\(bad)")
         }
     }
 
     @Test func forgedSessionID() throws {
         let box = try Sandbox()
-        #expect(throws: ZhupiError.invalidSessionID("../x")) { try box.store.session(id: "../x") }
-        #expect(throws: ZhupiError.self) { try box.store.session(id: UUID().uuidString) }
+        #expect(throws: VermilionError.invalidSessionID("../x")) { try box.store.session(id: "../x") }
+        #expect(throws: VermilionError.self) { try box.store.session(id: UUID().uuidString) }
     }
 
     @Test func externalLinks() {
         #expect(ContentPolicy.externalLink("https://example.com/a?b=1") != nil)
-        for bad in ["javascript:alert(1)", "file:///etc/passwd", "zhupi://session/x", "https:", "//example.com", "a.md"] {
+        for bad in ["javascript:alert(1)", "file:///etc/passwd", "vermilion://session/x", "https:", "//example.com", "a.md"] {
             #expect(ContentPolicy.externalLink(bad) == nil, "\(bad)")
         }
     }
@@ -156,5 +156,22 @@ import Testing
                     #"{"type":"compose","generation":1,"start":0,"end":2,"kind":"evil","text":""}"#] {
             #expect(WebMessage.decode(bad) == nil, "\(bad)")
         }
+    }
+
+    @Test func adoptsSessionsFromTheOldName() throws {
+        let box = try Sandbox(), now = Date()
+        let oldRoot = box.root.appendingPathComponent("Zhupi/sessions"), old = SessionStore(root: oldRoot)
+        let idle = try old.open(path: try box.write("a.md", "甲"), client: "zhupi")
+        let busy = try old.open(path: try box.write("b.md", "乙"), client: "claude-code")
+        try old.heartbeat(busy, waiting: true, now: now)
+
+        box.store.adopt(from: oldRoot, now: now)
+        #expect(box.store.all().map(\.id) == [idle.id])
+        #expect(old.all().map(\.id) == [busy.id])
+
+        box.store.adopt(from: oldRoot, now: now.addingTimeInterval(60))
+        #expect(Set(box.store.all().map(\.id)) == [idle.id, busy.id])
+        #expect(!FileManager.default.fileExists(atPath: oldRoot.deletingLastPathComponent().path))
+        box.store.adopt(from: oldRoot, now: now)
     }
 }

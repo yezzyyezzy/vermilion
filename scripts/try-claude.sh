@@ -8,15 +8,15 @@ command -v claude >/dev/null || { echo "找不到 claude 命令"; exit 1; }
 
 folder="$root/build/试用/claude-$(date +%m%d-%H%M%S)"
 mkdir -p "$folder"
-zhupi="$root/build/Zhupi.app/Contents/Helpers/zhupi"
-[ -x "$zhupi" ] || { echo "先运行 bash scripts/build-app.sh"; exit 1; }
-cat > "$folder/.mcp-zhupi.json" <<JSON
-{"mcpServers":{"zhupi":{"type":"stdio","command":"$zhupi","args":["mcp"],"timeout":86400000}}}
+vermilion="$root/build/Vermilion.app/Contents/Helpers/vermilion"
+[ -x "$vermilion" ] || { echo "先运行 bash scripts/build-app.sh"; exit 1; }
+cat > "$folder/.mcp-vermilion.json" <<JSON
+{"mcpServers":{"vermilion":{"type":"stdio","command":"$vermilion","args":["mcp"],"timeout":86400000}}}
 JSON
 
 cd "$folder"
-exec claude --strict-mcp-config --mcp-config "$folder/.mcp-zhupi.json" \
+exec claude --strict-mcp-config --mcp-config "$folder/.mcp-vermilion.json" \
   --plugin-dir "$root/integrations/claude-code" \
   --permission-mode acceptEdits \
-  --allowedTools "mcp__zhupi__request_review,mcp__zhupi__get_review,Skill(zhupi:zhupi-review)" \
+  --allowedTools "mcp__vermilion__request_review,mcp__vermilion__get_review,Skill(vermilion:vermilion-review)" \
   -- "${1:-写两份 Markdown 给我审：report.md 是一份 800 字左右的报告，比较自建和托管 PostgreSQL；checklist.md 是对应的迁移清单。}"

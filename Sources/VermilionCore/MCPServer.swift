@@ -1,13 +1,13 @@
 import Foundation
 
-/// zhupi 的 MCP 服务（stdio，每行一条 JSON-RPC 消息）。
+/// vermilion 的 MCP 服务（stdio，每行一条 JSON-RPC 消息）。
 /// 同时支持 2026-07-28 协议（没有握手，版本和客户端写在每条请求的 _meta 里）和更早的 initialize 握手。
 public final class MCPServer: @unchecked Sendable {
     static let modern = "2026-07-28"
     static let legacy = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     static let versions = [modern] + legacy
     static let metaPrefix = "io.modelcontextprotocol/"
-    static let info: [String: Any] = ["name": "zhupi", "version": "0.3.0"]
+    static let info: [String: Any] = ["name": "vermilion", "version": "0.3.0"]
 
     private struct RPCError: Error {
         let code: Int, message: String
@@ -171,7 +171,7 @@ public final class MCPServer: @unchecked Sendable {
                 case "get_review": return text(try getReview(arguments))
                 default: throw RPCError(code: -32602, message: "Unknown tool: \(params["name"] ?? "")")
                 }
-            } catch let error as ZhupiError {
+            } catch let error as VermilionError {
                 // 工具自己的错误交给模型看，它能改正参数再试。
                 return ["content": [["type": "text", "text": "\(error)"]], "isError": true]
             }
@@ -208,7 +208,7 @@ public final class MCPServer: @unchecked Sendable {
             session = try store.session(id: id)
         } else {
             let path = try resolveRealPath(absolutePath(arguments))
-            guard let found = store.latest(path: path) else { throw ZhupiError.sessionNotFound(path) }
+            guard let found = store.latest(path: path) else { throw VermilionError.sessionNotFound(path) }
             session = found
         }
         guard let result = store.result(session) else {
@@ -220,27 +220,27 @@ public final class MCPServer: @unchecked Sendable {
 
     private func string(_ name: String, _ arguments: [String: Any]) throws -> String? {
         guard let value = arguments[name], !(value is NSNull) else { return nil }
-        guard let text = value as? String else { throw ZhupiError.system("参数 \(name) 要写成文字") }
+        guard let text = value as? String else { throw VermilionError.system("参数 \(name) 要写成文字") }
         return text.isEmpty ? nil : text
     }
 
     private func absolutePath(_ arguments: [String: Any]) throws -> String {
-        guard let path = try string("path", arguments) else { throw ZhupiError.system("缺少参数 path") }
+        guard let path = try string("path", arguments) else { throw VermilionError.system("缺少参数 path") }
         return try absolute(path)
     }
 
     private func absolute(_ path: String) throws -> String {
-        guard path.hasPrefix("/") else { throw ZhupiError.system("要写绝对路径：\(path)") }
+        guard path.hasPrefix("/") else { throw VermilionError.system("要写绝对路径：\(path)") }
         return path
     }
 
     /// 说明里只写 paths；模型写成单个 path 也认。
     private func paths(_ arguments: [String: Any]) throws -> [String] {
         guard let value = arguments["paths"], !(value is NSNull) else {
-            guard arguments["path"] != nil else { throw ZhupiError.system("缺少参数 paths") }
+            guard arguments["path"] != nil else { throw VermilionError.system("缺少参数 paths") }
             return [try absolutePath(arguments)]
         }
-        guard let paths = value as? [String], !paths.isEmpty else { throw ZhupiError.system("paths 要写成文件路径的列表") }
+        guard let paths = value as? [String], !paths.isEmpty else { throw VermilionError.system("paths 要写成文件路径的列表") }
         return try paths.map(absolute)
     }
 
@@ -248,7 +248,7 @@ public final class MCPServer: @unchecked Sendable {
         guard let value = arguments["replies"], !(value is NSNull) else { return [] }
         guard value is [Any], let data = try? JSONSerialization.data(withJSONObject: value),
               let replies = try? JSONDecoder().decode([Reply].self, from: data) else {
-            throw ZhupiError.system("replies 的格式不对：每条要有 annotation_id、message，"
+            throw VermilionError.system("replies 的格式不对：每条要有 annotation_id、message，"
                 + "以及 status（done、partial、declined、question 之一）")
         }
         return replies

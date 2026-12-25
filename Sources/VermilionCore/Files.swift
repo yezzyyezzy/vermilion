@@ -16,7 +16,7 @@ public struct MarkdownFile: Equatable, Sendable {
 
     public static func load(_ path: String) throws -> MarkdownFile {
         let data = try rawData(path)
-        guard var text = String(data: data, encoding: .utf8) else { throw ZhupiError.notUTF8(path) }
+        guard var text = String(data: data, encoding: .utf8) else { throw VermilionError.notUTF8(path) }
         if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() }
         text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         return MarkdownFile(text: text, contentHash: "sha256:" + SHA256.hexDigest([UInt8](data)), path: path)
@@ -25,17 +25,17 @@ public struct MarkdownFile: Equatable, Sendable {
     static func rawData(_ path: String) throws -> Data {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
-            throw ZhupiError.fileNotFound(path)
+            throw VermilionError.fileNotFound(path)
         }
         let attributes = try? FileManager.default.attributesOfItem(atPath: path)
         guard !isDirectory.boolValue, attributes?[.type] as? FileAttributeType == .typeRegular else {
-            throw ZhupiError.notAFile(path)
+            throw VermilionError.notAFile(path)
         }
         if let size = (attributes?[.size] as? NSNumber)?.intValue, size > maxBytes {
-            throw ZhupiError.fileTooLarge(path)
+            throw VermilionError.fileTooLarge(path)
         }
         do { return try Data(contentsOf: URL(fileURLWithPath: path)) } catch {
-            throw ZhupiError.system("读不了文件 \(path)：\(error.localizedDescription)")
+            throw VermilionError.system("读不了文件 \(path)：\(error.localizedDescription)")
         }
     }
 
@@ -43,7 +43,7 @@ public struct MarkdownFile: Equatable, Sendable {
     /// 没动过的行保留原来的换行符和 BOM，文件权限也不变。
     public static func save(_ text: String, to path: String, expectedHash: String) throws -> MarkdownFile {
         let old = try rawData(path)
-        guard "sha256:" + SHA256.hexDigest([UInt8](old)) == expectedHash else { throw ZhupiError.changedOnDisk(path) }
+        guard "sha256:" + SHA256.hexDigest([UInt8](old)) == expectedHash else { throw VermilionError.changedOnDisk(path) }
         let data = Data(restoreLineEndings(text, original: old))
         let mode = (try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions]
         try JSONFile.writeData(data, to: URL(fileURLWithPath: path))
@@ -96,7 +96,7 @@ public struct MarkdownFile: Equatable, Sendable {
 
 /// 解析成真实绝对路径，跟随符号链接。文件必须存在。
 public func resolveRealPath(_ path: String) throws -> String {
-    guard let resolved = realpath(path, nil) else { throw ZhupiError.fileNotFound(path) }
+    guard let resolved = realpath(path, nil) else { throw VermilionError.fileNotFound(path) }
     defer { free(resolved) }
     return String(cString: resolved)
 }
@@ -125,12 +125,12 @@ enum JSONFile {
             .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         guard FileManager.default.createFile(atPath: temporary.path, contents: data,
                                              attributes: [.posixPermissions: 0o600]) else {
-            throw ZhupiError.system("写不了文件：\(url.path)")
+            throw VermilionError.system("写不了文件：\(url.path)")
         }
         guard rename(temporary.path, url.path) == 0 else {
             let reason = String(cString: strerror(errno))
             unlink(temporary.path)
-            throw ZhupiError.system("写不了文件 \(url.path)：\(reason)")
+            throw VermilionError.system("写不了文件 \(url.path)：\(reason)")
         }
     }
 

@@ -111,7 +111,7 @@ public final class OpenReview {
         if waiter?.isServing(now: now) != true {
             // 结果刚写好，对方半秒内才会来取。
             if waiter?.isConnected(now: now) == true, since < Waiter.staleAfter { return "批注已送回\(name)" }
-            if session.request.client == "zhupi" {
+            if isTerminal(client: session.request.client) {
                 return recent.map { "批注已送回终端 · \($0)" } ?? "批注已送回终端，文件一有改动就会显示在这里"
             }
             if waiter?.serving == nil { return "\(name) 已断开，批注已保存，它回来后可以取回" }

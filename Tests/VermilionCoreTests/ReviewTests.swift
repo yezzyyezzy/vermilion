@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import ZhupiCore
+@testable import VermilionCore
 
 @Suite struct ReviewTests {
     let box: Sandbox
@@ -47,10 +47,10 @@ import Testing
         try review.add(start: p.start, end: p.end + 1, kind: .comment, text: "x", isDraft: false)
         #expect(review.items[0].annotation.quote == "报告")
         for (s, e) in [(-1, 3), (3, 3), (5, 2), (0, 9999), (p.end, p.end + 1)] {
-            #expect(throws: ZhupiError.invalidRange) { try review.add(start: s, end: e, kind: .comment, text: "x", isDraft: false) }
+            #expect(throws: VermilionError.invalidRange) { try review.add(start: s, end: e, kind: .comment, text: "x", isDraft: false) }
         }
-        #expect(throws: ZhupiError.emptyAnnotation) { try add(review, "报告", text: "  \n") }
-        #expect(throws: ZhupiError.emptyAnnotation) { try add(review, "报告", kind: .replace, text: "") }
+        #expect(throws: VermilionError.emptyAnnotation) { try add(review, "报告", text: "  \n") }
+        #expect(throws: VermilionError.emptyAnnotation) { try add(review, "报告", kind: .replace, text: "") }
         #expect(review.items.count == 1)
     }
 
@@ -183,6 +183,6 @@ import Testing
         原文：成本会下降
         批注：给出数字
         """)
-        #expect(throws: ZhupiError.alreadyFinished) { try open.finish(.approved) }
+        #expect(throws: VermilionError.alreadyFinished) { try open.finish(.approved) }
     }
 }

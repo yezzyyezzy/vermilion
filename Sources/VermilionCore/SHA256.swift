@@ -1,4 +1,4 @@
-/// 只为判断文件内容有没有变。自己实现是为了让 ZhupiCore 只依赖 Foundation，在 Linux 上也能测。
+/// 只为判断文件内容有没有变。自己实现是为了让 VermilionCore 只依赖 Foundation，在 Linux 上也能测。
 enum SHA256 {
     private static let k: [UInt32] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

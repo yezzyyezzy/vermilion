@@ -1,6 +1,6 @@
 import AppKit
 import Combine
-import ZhupiCore
+import VermilionCore
 
 /// 左侧的一行：某次审阅里的一份文件。
 struct QueueEntry: Identifiable, Equatable {

@@ -1,5 +1,5 @@
 #!/usr/bin/python3.12
-"""端到端测试：真的 WebKit、真的鼠标键盘、真的 zhupi 命令和 ZhupiCore，只有 SwiftUI 外壳是替身。
+"""端到端测试：真的 WebKit、真的鼠标键盘、真的 vermilion 命令和 VermilionCore，只有 SwiftUI 外壳是替身。
 
   swift build && xvfb-run -s "-screen 0 1280x900x24" /usr/bin/python3.12 Tests/web/run.py [截图目录]
 
@@ -13,21 +13,21 @@ from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BIN = os.path.join(ROOT, ".build/debug")
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
-WORK = tempfile.mkdtemp(prefix="zhupi-web-")
-ENV = dict(os.environ, ZHUPI_HOME=WORK + "/home", ZHUPI_OPEN=WORK + "/open.sh")
+WORK = tempfile.mkdtemp(prefix="vermilion-web-")
+ENV = dict(os.environ, VERMILION_HOME=WORK + "/home", VERMILION_OPEN=WORK + "/open.sh")
 open(WORK + "/open.sh", "w").write('#!/bin/sh\nfor last; do :; done\necho "$last" >> "%s/opened"\n' % WORK)
 os.chmod(WORK + "/open.sh", 0o755)
 
 
 class App:
     def __init__(self, width=1180):
-        self.core = subprocess.Popen([BIN + "/zhupi-harness"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=ENV, text=True)
+        self.core = subprocess.Popen([BIN + "/vermilion-harness"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=ENV, text=True)
         self.log, self.errors, self.doc = [], [], None
         context = WebKit2.WebContext.new_ephemeral()
-        context.register_uri_scheme("zhupi-app", self.serve)
+        context.register_uri_scheme("vermilion-app", self.serve)
         manager = WebKit2.UserContentManager()
-        manager.register_script_message_handler("zhupi")
-        manager.connect("script-message-received::zhupi", self.on_message)
+        manager.register_script_message_handler("vermilion")
+        manager.connect("script-message-received::vermilion", self.on_message)
         self.view = WebKit2.WebView(web_context=context, user_content_manager=manager)
         self.view.get_settings().set_enable_write_console_messages_to_stdout(True)
         self.window = Gtk.Window(type=Gtk.WindowType.POPUP)
@@ -61,11 +61,11 @@ class App:
         reply = json.loads(self.core.stdout.readline())
         if "error" in reply: self.errors.append(reply["error"])
         if "function" in reply:
-            self.js("zhupi.%s(%s)" % (reply["function"], json.dumps(reply["argument"])), wait=False)
+            self.js("vermilion.%s(%s)" % (reply["function"], json.dumps(reply["argument"])), wait=False)
 
     def start(self, session, doc):
         self.session, self.doc = session, doc
-        self.view.load_uri("zhupi-app://web/index.html")
+        self.view.load_uri("vermilion-app://web/index.html")
         self.until(lambda: any(m["type"] == "rendered" for m in self.log), "排版")
         self.pump(.3)
 
@@ -128,7 +128,7 @@ class App:
 
     def note(self, text): self.click("#tools [data-kind=comment]"); self.type(text)
 
-    def commit(self): self.send({"messages": self.js("return zhupi.commit()")})
+    def commit(self): self.send({"messages": self.js("return vermilion.commit()")})
 
     def draft(self): return json.load(open("%s/home/sessions/%s/draft.json" % (WORK, self.session)))
 
@@ -148,7 +148,7 @@ def begin(name, text=None, more=(), previous=None):
     elif text is None: shutil.copy(os.path.join(ROOT, "samples/示例报告.md"), path)
     else: open(path, "w").write(text)
     before = len(open(WORK + "/opened").readlines()) if os.path.exists(WORK + "/opened") else 0
-    cli = subprocess.Popen([BIN + "/zhupi", "review", path, *more, "--note", "请重点看第三节", *(["--previous", previous] if previous else [])], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    cli = subprocess.Popen([BIN + "/vermilion", "review", path, *more, "--note", "请重点看第三节", *(["--previous", previous] if previous else [])], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     while not os.path.exists(WORK + "/opened") or len(open(WORK + "/opened").readlines()) <= before: time.sleep(.02)
     return path, cli, open(WORK + "/opened").readlines()[-1].strip().rsplit("/", 1)[1]
 
@@ -328,7 +328,7 @@ def test_like_claude_docs():
     app = App(); app.start(session, path)
     app.drag("一次迁完"); app.note("one"); app.x("key", "shift+Return"); app.type("two"); app.x("key", "Return")
     app.until(lambda: app.js("return document.querySelector('.card .text')?.textContent") == "one\ntwo", "回车保存")
-    app.drag("成本大约会下降"); app.js("zhupi.comment()")
+    app.drag("成本大约会下降"); app.js("vermilion.comment()")
     assert app.js("return document.querySelector('#composer') !== null"), "⌘⌥M 没有打开输入框"
     app.js("document.querySelector('#composer textarea').value = Array(30).fill('line').join('\\n')"); app.type("x"); app.x("key", "Return")
     app.until(lambda: len(app.js("return [...document.querySelectorAll('.card')]")) == 2, "第二条")
@@ -342,9 +342,9 @@ def test_like_claude_docs():
     assert app.js("return document.querySelector('#composer textarea').value") == "one\ntwo"
     app.type("!"); app.x("key", "Return")
     app.until(lambda: app.draft()["items"][0]["annotation"]["body"].endswith("!"), "键盘编辑")
-    app.js("zhupi.toggleComments()")
+    app.js("vermilion.toggleComments()")
     assert app.js("return document.querySelector('.card').offsetHeight + document.querySelectorAll('.mark').length") == 0
-    app.js("zhupi.step(1)")
+    app.js("vermilion.step(1)")
     assert app.js("return document.querySelector('.card').offsetHeight") > 0
     assert not app.errors, app.errors
     app.close(); cli.terminate(); cli.wait()
@@ -385,7 +385,7 @@ def test_edit():
     assert len(app.draft()["items"]) == 1
 
     # 改完马上批注：没等自动存盘，位置也对
-    app.drag("一次迁完"); app.type("XY"); app.x("key", "shift+Left", "shift+Left"); app.js("zhupi.comment()"); app.type("quick"); app.x("key", "Return")
+    app.drag("一次迁完"); app.type("XY"); app.x("key", "shift+Left", "shift+Left"); app.js("vermilion.comment()"); app.type("quick"); app.x("key", "Return")
     app.until(lambda: len(app.draft()["items"]) == 2, "改完就批注")
     a = [i["annotation"] for i in app.draft()["items"] if i["annotation"]["body"] == "quick"][0]
     assert a["quote"] == "XY" and a["startLine"] == line_of(path, "XY"), a

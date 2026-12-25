@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import ZhupiCore
+@testable import VermilionCore
 
 @Suite struct EditTests {
     @Test func lineEndings() {
@@ -25,7 +25,7 @@ import Testing
         #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data("一\r\n三\r\n".utf8))
         #expect(try MarkdownFile.load(path).contentHash == saved.contentHash)
         #expect(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int == 0o600)
-        #expect(throws: ZhupiError.self) { try MarkdownFile.save("x", to: path, expectedHash: file.contentHash) }
+        #expect(throws: VermilionError.self) { try MarkdownFile.save("x", to: path, expectedHash: file.contentHash) }
         #expect(try MarkdownFile.load(path).text == "一\n三\n")
     }
 

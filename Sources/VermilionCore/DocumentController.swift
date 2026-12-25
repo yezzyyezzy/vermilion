@@ -1,6 +1,6 @@
 import Foundation
 
-/// 要在网页里执行的 `zhupi.<function>(argument)`。
+/// 要在网页里执行的 `vermilion.<function>(argument)`。
 public struct WebCall: Equatable, Sendable {
     public let function: String
     public let argument: String
@@ -21,7 +21,15 @@ public final class DocumentController {
     /// 网页已经排好版，可以批注了。
     public var isRendered: Bool { renderedGeneration != nil }
 
+    private static let generationLock = NSLock()
     private static var lastGeneration = 0
+
+    private static func nextGeneration() -> Int {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        lastGeneration += 1
+        return lastGeneration
+    }
     private var loaded: (file: MarkdownFile, generation: Int)?
     private var renderedGeneration: Int?
     private var stamp: String?
@@ -52,11 +60,11 @@ public final class DocumentController {
         let file = try MarkdownFile.load(path)
         stamp = now
         if !force, loaded?.file.contentHash == file.contentHash { return nil }
-        DocumentController.lastGeneration += 1
-        loaded = (file, DocumentController.lastGeneration)
+        let generation = DocumentController.nextGeneration()
+        loaded = (file, generation)
 
         struct Payload: Encodable { let docId: String, generation: Int, mode: DocumentMode, markdown: String, baseline: String? }
-        return try call("load", Payload(docId: path, generation: DocumentController.lastGeneration, mode: mode,
+        return try call("load", Payload(docId: path, generation: generation, mode: mode,
                                         markdown: file.text, baseline: baseline == file.text ? nil : baseline))
     }
 
@@ -66,7 +74,7 @@ public final class DocumentController {
         case .rendered(let generation, let text, let blocks, let headings):
             guard let loaded, generation == loaded.generation else { return nil }
             guard let rendered = RenderedText(text: text, blocks: blocks, source: loaded.file.text) else {
-                throw ZhupiError.system("排版结果和文件对不上，暂时不能批注")
+                throw VermilionError.system("排版结果和文件对不上，暂时不能批注")
             }
             self.headings = headings
             renderedGeneration = generation
@@ -76,17 +84,17 @@ public final class DocumentController {
             guard let review, mode == .review || mode == .edit, let file = loaded?.file else { return nil }
             do {
                 // 文件已经重新加载过，这份改动是在旧内容上做的。
-                guard generation == loaded?.generation else { throw ZhupiError.changedOnDisk(path) }
+                guard generation == loaded?.generation else { throw VermilionError.changedOnDisk(path) }
                 let saved = try MarkdownFile.save(markdown, to: path, expectedHash: file.contentHash)
                 loaded = (saved, generation)
                 stamp = MarkdownFile.stamp(path)
                 review.markEdited()
             } catch {
                 let kept = try review.keepUnsaved(markdown)
-                throw ZhupiError.system("\(error)。你刚改的内容另存在 \(kept)")
+                throw VermilionError.system("\(error)。你刚改的内容另存在 \(kept)")
             }
             guard let rendered = RenderedText(text: text, blocks: blocks, source: markdown) else {
-                throw ZhupiError.system("排版结果和文件对不上，暂时不能批注")
+                throw VermilionError.system("排版结果和文件对不上，暂时不能批注")
             }
             self.headings = headings
             self.version = version
