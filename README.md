@@ -81,7 +81,7 @@ Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作
 - `Sources/vermilion`：命令行和 MCP 服务
 - `Sources/VermilionApp`：界面。不能用 `@State`：macOS 27 SDK 里它是宏，只装命令行开发工具时编译不了
 - `integrations`：两个工具的登记内容、许可和技能
-- `web-src`：编辑器（ProseMirror）、划线和批注卡片。`parse.js` 和 `serialize.js` 负责读写 Markdown，没改的行原样保留。改完运行 `npm ci && npm run build`，生成 `Resources/web/renderer.bundle.js`
+- `web-src`：编辑器（ProseMirror）、划线和批注卡片。`parse.js` 和 `serialize.js` 负责读写 Markdown，没改的行原样保留。改完运行 `npm ci && npm run build`，生成 `Resources/web` 里的两个 `.bundle.js`。`diagram-worker.js` 用 Mermaid 画流程图
 - `Sources/vermilion-harness`、`Tests/web`：在 Linux 上用真的 WebKit 跑整条流程，说明在 `Tests/web/run.py` 开头
 
 试用，不改任何配置：

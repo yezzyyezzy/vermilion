@@ -8,6 +8,7 @@ import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirr
 import { EditorState, Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import { clipboardSerializer, plainText, restoreParagraph, tidy } from "./clipboard.js";
+import { draw, drawnDiagram, isDark, isDiagram, onThemeChange } from "./diagram.js";
 import { CJK, parse } from "./parse.js";
 import { schema } from "./schema.js";
 
@@ -142,6 +143,108 @@ function style(doc) {
   const all = [];
   doc.descendants((node, pos) => { if (!node.isTextblock) return true; all.push(...decorate(node, pos)); return false; });
   return DecorationSet.create(doc, all);
+}
+
+// ---- 流程图：平时只看图，光标进到源码里时显示源码 ----
+
+const diagrams = new PluginKey("diagrams");
+const diagramPlugin = () => new Plugin({
+  key: diagrams,
+  state: {
+    init: () => DecorationSet.empty,
+    apply(tr, set) {
+      if (!tr.selectionSet && !tr.docChanged) return set;
+      const { from, to, empty } = tr.selection, list = [];
+      tr.doc.nodesBetween(from, to, (node, pos) => {
+        if (!isDiagram(node)) return !node.isTextblock;
+        const start = pos + 1, end = pos + node.nodeSize - 1;
+        const name = !empty && from <= start && to >= end ? "picked" : from >= start && to <= end ? "open" : null;
+        if (name) list.push(Decoration.node(pos, pos + node.nodeSize, { class: name }));
+        return false;
+      });
+      return DecorationSet.create(tr.doc, list);
+    },
+  },
+  props: { decorations(state) { return this.getState(state); } },
+});
+
+/** 源码始终在文档里，批注和编辑都针对它；收起时缩在图的左上角，划线和卡片仍能找到位置。 */
+function diagramView(onLayout) {
+  return (node, view, getPos) => {
+    if (!isDiagram(node)) return undefined;   // 普通代码块照原样显示
+    const make = (tag, className, parent) => {
+      const el = document.createElement(tag);
+      el.className = className;
+      if (parent) parent.append(el);
+      return el;
+    };
+    const dom = make("div", "diagram"), pre = make("pre", "", dom), contentDOM = make("code", "", pre);
+    const picture = make("div", "picture", dom), note = make("div", "placeholder", dom), toggle = make("button", "toggle", dom);
+    for (const el of [picture, note, toggle]) el.contentEditable = "false";
+    pre.dataset.lang = "Mermaid";
+    note.hidden = true;
+    toggle.type = "button";
+    const label = () => { toggle.textContent = dom.classList.contains("source") ? "收起源码" : "源码"; };
+    label();
+
+    let source = null, timer = 0, gone = false;
+    const show = (result) => {
+      if (gone) return;
+      const failed = Boolean(result.error);
+      dom.classList.toggle("drawn", !failed);
+      note.hidden = !failed;
+      if (failed) note.textContent = result.error;
+      else {
+        const img = document.createElement("img");
+        img.alt = "流程图";
+        img.draggable = false;
+        img.width = result.width;
+        img.height = result.height;
+        img.style.minWidth = `${Math.round(result.width * 0.6)}px`;   // 太宽的图缩到六成为止，再宽就左右滚动
+        img.src = (isDark() && result.dark) || result.light;
+        picture.replaceChildren(img);
+      }
+      onLayout();
+    };
+    const refresh = (wait) => {
+      clearTimeout(timer);
+      const wanted = source;
+      timer = setTimeout(() => draw(wanted).then((result) => { if (wanted === source) show(result); }), wait);
+    };
+    const themed = onThemeChange(() => refresh(0));
+    const sync = (n, wait) => {
+      if (n.textContent === source) return;
+      source = n.textContent;
+      const ready = drawnDiagram(source);
+      if (ready && (!isDark() || ready.dark)) { clearTimeout(timer); show(ready); } else refresh(wait);   // 画过的马上放上去，页面不跳
+    };
+    sync(node, 0);
+
+    picture.addEventListener("mousedown", (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      const y = window.scrollY, from = getPos() + 1;
+      getSelection().selectAllChildren(contentDOM);
+      if (view.editable) view.focus();
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, from + view.state.doc.nodeAt(from - 1).content.size)));
+      if (window.scrollY !== y) window.scrollTo({ top: y, behavior: "instant" });
+    });
+    toggle.addEventListener("mousedown", (e) => e.preventDefault());
+    toggle.addEventListener("click", () => { dom.classList.toggle("source"); label(); onLayout(); });
+
+    return {
+      dom, contentDOM,
+      update(n) {
+        if (!isDiagram(n)) return false;
+        sync(n, 300);
+        requestAnimationFrame(onLayout);   // 源码可能刚展开或收起
+        return true;
+      },
+      stopEvent: (e) => !pre.contains(e.target) && e.type !== "copy" && e.type !== "cut",
+      ignoreMutation: (m) => m.type !== "selection" && !contentDOM.contains(m.target),
+      destroy() { gone = true; clearTimeout(timer); themed(); },
+    };
+  };
 }
 
 // ---- 键盘 ----
@@ -329,13 +432,13 @@ function blockCommand(name) {
 }
 
 export function createEditor(place, { onTransaction, onOpenLink, ...images }) {
-  const plugins = () => [annotationPlugin(), changesPlugin(), stylePlugin(), tableGuard, rules, history(), keymap(keys), keymap(baseKeymap)];
+  const plugins = () => [annotationPlugin(), changesPlugin(), stylePlugin(), diagramPlugin(), tableGuard, rules, history(), keymap(keys), keymap(baseKeymap)];
   let editable = false;
   const view = new EditorView(place, {
     state: EditorState.create({ schema, plugins: plugins() }),
     editable: () => editable,
     attributes: { spellcheck: "false", autocorrect: "off", "aria-label": "正文" },
-    nodeViews: { image: imageView(images), list_item: listItemView, front_matter: frontMatterView },
+    nodeViews: { code_block: diagramView(images.onLayout), image: imageView(images), list_item: listItemView, front_matter: frontMatterView },
     transformCopied: tidy,
     clipboardSerializer,
     clipboardTextSerializer: plainText,
