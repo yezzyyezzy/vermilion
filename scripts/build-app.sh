@@ -18,6 +18,7 @@ cp "$bin/VermilionApp" "$next/Contents/MacOS/Vermilion"
 cp "$bin/vermilion" "$next/Contents/Helpers/vermilion"
 cp -R Resources/web "$next/Contents/Resources/web"
 cp Resources/THIRD-PARTY-LICENSES.txt "$next/Contents/Resources/"
+iconutil -c icns Resources/AppIcon.iconset -o "$next/Contents/Resources/AppIcon.icns"
 cp Resources/Info.plist "$next/Contents/Info.plist"
 
 plutil -lint "$next/Contents/Info.plist"
