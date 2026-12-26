@@ -207,6 +207,16 @@ public struct Annotation: Codable, Equatable, Sendable {
     }
 }
 
+/// 上一轮的一条批注，和对方对它的回应。只用来显示，不存盘。
+public struct EarlierNote: Equatable, Sendable {
+    public var id: String
+    /// nil 表示回应里的编号对不上任何批注。
+    public var annotation: Annotation?
+    public var replies: [Reply]
+    /// 不属于正在显示的这份文件，不去正文里找位置。
+    public var isElsewhere: Bool
+}
+
 /// 草稿里的一条批注。start、end 是它在排版后文字里的位置（UTF-16），只对同一份内容有效。
 public struct DraftItem: Codable, Equatable, Sendable {
     public var annotation: Annotation

@@ -106,15 +106,43 @@ public struct SessionStore: Sendable {
 
     /// 上一轮点完成时这份文件的内容，用来标出这一轮改了哪里。
     public func previousText(path: String, before session: Session) -> String? {
-        let earlier: Session?
+        guard let earlier = previous(path: path, before: session),
+              let file = earlier.request.paths.firstIndex(of: path) else { return nil }
+        return reviewed(earlier, file: file)
+    }
+
+    private func previous(path: String, before session: Session) -> Session? {
         if let id = session.request.previousSessionId {
-            earlier = try? self.session(id: id)
+            return try? self.session(id: id)
         } else {
-            earlier = all().last { $0.id != session.id && $0.request.createdAt <= session.request.createdAt
+            return all().last { $0.id != session.id && $0.request.createdAt <= session.request.createdAt
                 && $0.request.paths.contains(path) && isFinished($0) }
         }
-        guard let earlier, let file = earlier.request.paths.firstIndex(of: path) else { return nil }
-        return reviewed(earlier, file: file)
+    }
+
+    /// 上一轮的批注和对方的回应，按这一轮的文件分组。
+    /// 对方没说接着哪一轮、也没有回应时，是新的审阅，不翻旧批注。
+    public func earlierNotes(for session: Session) -> [[EarlierNote]] {
+        let request = session.request
+        var notes = [[EarlierNote]](repeating: [], count: request.files.count)
+        guard request.previousSessionId != nil || !request.replies.isEmpty else { return notes }
+        let files = previous(path: request.paths[0], before: session).flatMap(result)?.files ?? []
+        var replies = request.replies
+        for file in files {
+            let shown = request.paths.firstIndex(of: file.path)
+            for annotation in file.annotations {
+                let mine = replies.filter { $0.annotationId == annotation.id }
+                replies.removeAll { $0.annotationId == annotation.id }
+                // 那份文件这一轮没有送审：有回应的放到第一份里，免得看不到。
+                if shown == nil, mine.isEmpty { continue }
+                notes[shown ?? 0].append(EarlierNote(id: annotation.id, annotation: annotation, replies: mine, isElsewhere: shown == nil))
+            }
+        }
+        // 编号写错的回应对不上批注，也照样显示。
+        for (index, reply) in replies.enumerated() {
+            notes[0].append(EarlierNote(id: "?\(index)", annotation: nil, replies: [reply], isElsewhere: true))
+        }
+        return notes
     }
 
     public func reviewed(_ session: Session, file: Int) -> String? {

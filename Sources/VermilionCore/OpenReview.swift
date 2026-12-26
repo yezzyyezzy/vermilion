@@ -27,6 +27,7 @@ public final class OpenReview {
             finishedAt = result.completedAt
         }
         addDocuments()
+        showReplies()
         select(path.flatMap { session.request.paths.firstIndex(of: $0) } ?? 0)
     }
 
@@ -43,11 +44,14 @@ public final class OpenReview {
 
     public func setOverallComment(_ text: String) throws { try documents[0].review?.setOverallComment(text) }
 
-    /// 重复请求可能改了备注，或者加了文件。
-    public func refreshRequest() {
-        guard let latest = try? store.session(id: session.id), latest != session else { return }
+    /// 重复请求可能改了备注、加了文件，或者补了回应。返回 true 表示有变化。
+    @discardableResult
+    public func refreshRequest() -> Bool {
+        guard let latest = try? store.session(id: session.id), latest != session else { return false }
         session = latest
         addDocuments()
+        showReplies()
+        return true
     }
 
     /// 看一眼没在显示的文件；正在显示的那份由 current.load() 负责。
@@ -79,6 +83,7 @@ public final class OpenReview {
         phase = OpenReview.phase(after: outcome)
         finishedAt = now
         documents.indices.forEach(prepare)
+        showReplies()
         return result
     }
 
@@ -143,6 +148,14 @@ public final class OpenReview {
             documents.append(DocumentController(path: session.request.files[file].path,
                                                 review: Review(session: session, store: store, file: file)))
             prepare(file)
+        }
+    }
+
+    /// 审的时候显示上一轮的批注和回应。这一轮送回以后，只留这一轮的。
+    private func showReplies() {
+        let notes = phase == .reviewing ? store.earlierNotes(for: session) : []
+        for (file, document) in documents.enumerated() {
+            document.earlier = notes.indices.contains(file) ? notes[file] : []
         }
     }
 

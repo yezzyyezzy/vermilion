@@ -17,6 +17,8 @@ public final class DocumentController {
     public internal(set) var mode: DocumentMode
     /// 上一轮用户看过的内容。有它就标出之后改了哪里。
     public internal(set) var baseline: String?
+    /// 上一轮的批注和对方的回应，显示在这一轮的批注旁边。
+    public internal(set) var earlier: [EarlierNote] = []
     public private(set) var headings: [Heading] = []
     /// 网页已经排好版，可以批注了。
     public var isRendered: Bool { renderedGeneration != nil }
@@ -119,20 +121,34 @@ public final class DocumentController {
         return try items()
     }
 
-    private func items() throws -> WebCall? {
+    /// 把批注和回应交给网页显示。还没排好版时返回 nil。
+    public func items() throws -> WebCall? {
         struct Item: Encodable {
             let id: String, kind: AnnotationKind, text: String, quote: String, prefix: String
             let start: Int, end: Int, isDraft: Bool, orphaned: Bool
             let createdAt: Double?   // 毫秒
         }
-        struct Payload: Encodable { let version: Int, items: [Item] }
-        guard let review else { return nil }
+        struct Answer: Encodable { let status: ReplyStatus, message: String }
+        /// start 等于 end 表示原文已经改掉，网页自己去找原来那一段在哪。
+        struct Earlier: Encodable {
+            let id: String, kind: AnnotationKind, text: String, quote: String, prefix: String
+            let start: Int, end: Int, isElsewhere: Bool, replies: [Answer]
+        }
+        struct Payload: Encodable { let version: Int, items: [Item], earlier: [Earlier], client: String }
+        guard let review, let rendered = review.rendered, isRendered else { return nil }
         return try call("setItems", Payload(version: version, items: review.items.map {
             Item(id: $0.annotation.id, kind: $0.annotation.kind, text: $0.annotation.replacement ?? $0.annotation.body,
                  quote: $0.annotation.quote, prefix: $0.annotation.prefix, start: $0.start, end: $0.end, isDraft: $0.isDraft,
                  orphaned: $0.annotation.orphaned,
                  createdAt: $0.createdAt.map { ($0.timeIntervalSince1970 * 1000).rounded() })
-        }))
+        }, earlier: earlier.map { note in
+            let range = note.isElsewhere ? nil : note.annotation.flatMap(rendered.locate)
+            return Earlier(id: "earlier-\(note.id)", kind: note.annotation?.kind ?? .comment,
+                           text: note.annotation.map { $0.replacement ?? $0.body } ?? "",
+                           quote: note.annotation?.quote ?? "", prefix: note.annotation?.prefix ?? "",
+                           start: range?.lowerBound ?? 0, end: range?.upperBound ?? 0, isElsewhere: note.isElsewhere,
+                           replies: note.replies.map { Answer(status: $0.status, message: $0.message) })
+        }, client: displayName(client: review.session.request.client)))
     }
 
     private func call<T: Encodable>(_ function: String, _ value: T) throws -> WebCall {

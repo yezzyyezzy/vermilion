@@ -40,5 +40,11 @@ export class TextMap {
     return from < to ? { from, to } : null;
   }
 
+  /** 文字偏移对应的编辑器位置。 */
+  position(offset) {
+    const b = this.#last((x) => x.start <= offset);
+    return b.pos + Math.min(offset, b.end) - b.start;
+  }
+
   blockAt(pos) { return this.#last((b) => b.pos <= pos + 1); }
 }

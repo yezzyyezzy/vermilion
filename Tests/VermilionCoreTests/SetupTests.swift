@@ -25,7 +25,8 @@ private final class Desk {
         }
         try FileManager.default.copyItem(at: URL(fileURLWithPath: #filePath).appendingPathComponent("../../../integrations").standardized,
                                          to: bundle.appendingPathComponent("Contents/Resources/integrations"))
-        try write("代码 目录/build/Vermilion.app/Contents/Info.plist", "io.github.yezzyyezzy.vermilion")
+        try write("代码 目录/build/Vermilion.app/Contents/MacOS/Vermilion", "#!/bin/sh\n")
+        try info(version: "1")
         try helper("""
             while read -r line; do case "$line" in *tools/list*)
             echo '{"id":2,"result":{"tools":[{"name":"request_review"},{"name":"get_review"}]}}';; esac; done
@@ -35,6 +36,34 @@ private final class Desk {
     func helper(_ script: String) throws {
         let path = try write("代码 目录/build/Vermilion.app/Contents/Helpers/vermilion", "#!/bin/sh\n" + script + "\n")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        try sign()
+    }
+
+    func info(version: String) throws {
+        try write("代码 目录/build/Vermilion.app/Contents/Info.plist", """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>io.github.yezzyyezzy.vermilion</string>
+            <key>CFBundleExecutable</key><string>Vermilion</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>\(version)</string>
+            </dict></plist>
+            """)
+    }
+
+    /// 在 Mac 上，安装前会核对签名，所以假应用也要像 build-app.sh 那样签好。
+    func sign() throws {
+        #if os(macOS)
+        for path in [bundle.path + "/Contents/Helpers/vermilion", bundle.path] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            process.arguments = ["--force", "--sign", "-", path]
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { throw VermilionError.system("假应用签不了名：\(path)") }
+        }
+        #endif
     }
 
     @discardableResult func write(_ name: String, _ text: String) throws -> String { try box.write(name, text) }
@@ -230,7 +259,8 @@ private final class Desk {
         _ = try desk.setup.connect(CLITool.allCases)
         try desk.put(Desk.skills[1] + "/SKILL.md", "旧说明")
         try desk.put(Desk.files[0], #"{"mcpServers": {"vermilion": {"command": "/旧/Vermilion.app/Contents/Helpers/vermilion"}, "b": {}}}"#)
-        try desk.write("代码 目录/build/Vermilion.app/Contents/Info.plist", "io.github.yezzyyezzy.vermilion 新版")
+        try desk.info(version: "2")
+        try desk.sign()
         for tool in CLITool.allCases { #expect(desk.setup.status(tool).state == .stale) }
         #expect(desk.setup.needsAppCopy)
         #expect(try desk.setup.plan([.agy]).count == 4)
