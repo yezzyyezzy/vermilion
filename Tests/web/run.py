@@ -606,6 +606,75 @@ def test_copy():
     app.close(); cli.terminate(); cli.wait()
 
 
+FLOW = "flowchart LR\n  A[写初稿] --> B{要改吗}\n  B -->|是| C[逐条批注]\n  C --> A\n  B -->|否| D((定稿))"
+DIAGRAMS = f"""# 流程图
+
+开头一段
+
+```mermaid
+{FLOW}
+```
+
+中间一段
+
+```mermaid
+sequenceDiagram
+  participant U as 用户
+  participant Z as 朱批
+  U->>Z: 批注
+  Z-->>U: 结果
+```
+
+```mermaid
+flowchart LR
+  A --> B[[
+```
+
+终点
+"""
+
+def test_diagram():
+    path, cli, session = begin("diagram.md", DIAGRAMS)
+    app = App(); app.start(session, path)
+    app.until(lambda: app.js("return document.querySelectorAll('.diagram.drawn').length") == 2, "画图")
+    app.pump(.3); app.shot("diagram")
+    state = lambda: app.js("return [...document.querySelectorAll('.diagram')].map((d) => [d.querySelector('pre').offsetHeight > 20, d.querySelector('img')?.naturalWidth > 100])")
+    assert state() == [[False, True], [False, True], [True, False]], state()   # 画不出来的照样显示源码
+    assert "第 2 行" in app.js("return document.querySelector('.diagram .placeholder:not([hidden])').textContent")
+    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    first = "h1 + p + .diagram .picture"
+    def copied():
+        clipboard.set_text("旧", -1); app.x("key", "ctrl+c"); app.pump(.2)
+        return clipboard.wait_for_text(), clipboard.wait_for_contents(Gdk.Atom.intern("text/html", False)).get_data().decode()
+    # 点图选中整张，复制出去是图片，纯文本处是源码
+    app.click(first); app.shot("diagram-picked")
+    text, html = copied()
+    assert text == FLOW and html.count("data:image/png;base64,") == 1 and "<pre" not in html, (text, html[:300])
+    # 批注落在图的源码上，再点图就打开那一条
+    app.click(first); app.note("x"); app.shot("diagram-note"); app.click("#composer .save")
+    mark = app.draft()["items"][0]["annotation"]
+    assert mark["quote"] == FLOW and mark["startLine"] == 6, mark
+    app.click("h1"); assert app.js("return document.querySelectorAll('.card.active').length") == 0
+    app.click(first); assert app.js("return document.querySelectorAll('.card.active').length") == 1
+    app.shot("diagram-marked")
+    # 从上文拖到下文，图夹在中间
+    app.click("h1"); app.drag("开头一段", "中间一段")
+    text, html = copied()
+    assert text == f"开头一段\n\n{FLOW}\n\n中间一段" and html.count("<img") == 1, (text, html[:300])
+    # 看源码、改源码，图跟着变；只选源码里的几个字时，复制的是字
+    app.js("document.querySelector('.toggle').click()"); assert state()[0] == [True, True]
+    app.click("h1"); app.drag("写初稿"); app.shot("diagram-source"); text, html = copied(); assert text == "写初稿" and "<img" not in html, html
+    before = app.js("return document.querySelector('.picture img').src"); app.click("h1"); app.drag("写初稿"); app.type("draft")
+    app.until(lambda: app.js("return document.querySelector('.picture img').src") != before, "重画")
+    app.until(lambda: "A[draft]" in open(path).read(), "存盘")
+    # 粘回朱批还是一张图
+    app.js("document.querySelector('.toggle').click()"); app.click("h1"); app.click(first); copied()
+    r = app.rect("终点"); app.x("mousemove", int(r[2]) + 40, int(r[1])); app.x("click", 1); app.x("key", "ctrl+v")
+    app.until(lambda: open(path).read().count("A[draft]") == 2 and open(path).read().count("```mermaid") == 4, "粘贴后存盘")
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
 def test_one_megabyte():
     sample = open(os.path.join(ROOT, "samples/示例报告.md")).read().split("---\n", 2)[2]
     path, cli, session = begin("big.md", sample * (1024 * 1024 // len(sample.encode()) + 1))

@@ -4,12 +4,13 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "esbuild web-src/main.js --bundle --format=iife --minify --target=safari17 --legal-comments=none --outfile=Resources/web/renderer.bundle.js"
+    "build": "esbuild renderer=web-src/main.js diagram=web-src/diagram-worker.js --bundle --format=iife --minify --target=safari17 --legal-comments=none --entry-names=[name].bundle --outdir=Resources/web"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
     "highlight.js": "11.13.0",
     "markdown-it": "15.2.1",
+    "mermaid": "13.0.0",
     "prosemirror-commands": "1.7.3",
     "prosemirror-history": "1.5.3",
     "prosemirror-inputrules": "1.7.0",

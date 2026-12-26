@@ -1,4 +1,4 @@
-import { Schema } from "prosemirror-model";
+import { Fragment, Schema } from "prosemirror-model";
 
 const heading = (level) => ({ tag: `h${level}`, attrs: { level } });
 
@@ -21,7 +21,10 @@ export const schema = new Schema({
     heading: { attrs: { level: { default: 1 }, setext: { default: false } }, content: "inline*", group: "block", defining: true,
       parseDOM: [1, 2, 3, 4, 5, 6].map(heading), toDOM: (n) => [`h${n.attrs.level}`, 0] },
     code_block: { attrs: { info: { default: "" }, fence: { default: "```" } }, content: "text*", marks: "", group: "block", code: true,
-      defining: true, parseDOM: [{ tag: "pre", preserveWhitespace: "full", getAttrs: (d) => ({ info: d.dataset.info ?? "" }) }], toDOM: () => ["pre", ["code", 0]] },
+      defining: true,
+      parseDOM: [{ tag: "pre", preserveWhitespace: "full", getAttrs: (d) => ({ info: d.dataset.info ?? "" }) },
+        { tag: "img[data-diagram]", getAttrs: (d) => ({ info: d.dataset.info }), getContent: (d, s) => Fragment.from(s.text(d.dataset.diagram)) }],
+      toDOM: () => ["pre", ["code", 0]] },
     blockquote: { content: "block+", group: "block", defining: true, parseDOM: [{ tag: "blockquote" }], toDOM: () => ["blockquote", 0] },
     bullet_list: { attrs: { bullet: { default: "-" }, tight: { default: true } }, content: "list_item+", group: "block",
       parseDOM: [{ tag: "ul", getAttrs: (d) => ({ tight: tight(d) }) }], toDOM: (n) => ["ul", { class: n.attrs.tight ? "tight" : null }, 0] },

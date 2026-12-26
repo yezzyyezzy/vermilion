@@ -410,8 +410,9 @@ document.addEventListener("mouseup", (e) => {
   pressing = false;
   setTimeout(() => {   // 等编辑器更新完选区
     showTools();
-    if (!e.target.closest?.("#doc") || !view.state.selection.empty) return;
-    const hit = commentsShown && itemAt(e.clientX, e.clientY);
+    const onDiagram = e.target.closest?.(".picture");
+    if (!e.target.closest?.("#doc") || (!view.state.selection.empty && !onDiagram)) return;
+    const hit = commentsShown && (onDiagram ? itemOnDiagram() : itemAt(e.clientX, e.clientY));
     if (hit) activate(hit.id, false);
     else if (activeId) activate(null, false);
   });
@@ -423,6 +424,12 @@ function itemAt(x, y) {
   const offset = map.offset(at.pos);
   return items.filter((i) => !i.orphaned && offset >= i.start && offset <= i.end)
     .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0];
+}
+
+/** 点图时整张图会选中，批在它源码上的第一条就是要找的。 */
+function itemOnDiagram() {
+  const { from, to } = view.state.selection, start = map.offset(from), end = map.offset(to);
+  return items.find((i) => !i.orphaned && i.start < end && i.end > start);
 }
 
 tools.addEventListener("mousedown", (e) => { if (e.target.id !== "href") e.preventDefault(); });

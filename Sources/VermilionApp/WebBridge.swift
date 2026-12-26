@@ -8,6 +8,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     private static let scheme = "vermilion-app"
     private static let pageFiles = [
         "index.html": "text/html", "theme.css": "text/css", "renderer.bundle.js": "text/javascript",
+        "diagram.bundle.js": "text/javascript",
     ]
     private static let maxRemoteImageBytes = 20 * 1024 * 1024
 
@@ -89,6 +90,8 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
                   "Content-Type": type.hasPrefix("text/") ? "\(type); charset=utf-8" : type,
                   "Content-Length": "\(data.count)",
                   "Cache-Control": "no-store",
+                  // 画流程图的 Worker 不受 index.html 里那条策略约束，在这里禁止它联网。
+                  "Content-Security-Policy": type == "text/javascript" ? "default-src 'none'" : "",
               ]) else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return

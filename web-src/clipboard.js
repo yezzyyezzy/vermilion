@@ -1,4 +1,5 @@
 import { DOMSerializer, Fragment, Slice } from "prosemirror-model";
+import { drawnDiagram, isDiagram } from "./diagram.js";
 import { schema } from "./schema.js";
 
 const { nodes } = schema;
@@ -11,6 +12,9 @@ const MONO = "font-family: Menlo, Consolas, monospace";
 const CELL = "border: 1px solid #bbb; padding: 4px 8px";
 /** 相对路径和 #标题 在别处打不开，只当文字带出去。 */
 const isPortable = (url) => /^(https?|mailto):/i.test(url);
+
+/** 只选了流程图的几行源码时，那几行没有画过图，照代码复制。 */
+const wholeDiagram = (node) => (isDiagram(node) ? drawnDiagram(node.textContent) : undefined);
 
 class ClipboardSerializer extends DOMSerializer {
   serializeFragment(fragment, options, target) {
@@ -39,7 +43,12 @@ class ClipboardSerializer extends DOMSerializer {
 export const clipboardSerializer = new ClipboardSerializer({
   ...DOMSerializer.nodesFromSchema(schema),
   front_matter: () => ["pre", ["code", { style: MONO }, 0]],
-  code_block: (n) => ["pre", { "data-info": n.attrs.info || null }, ["code", { style: MONO }, 0]],
+  code_block(n) {
+    const diagram = wholeDiagram(n);
+    if (!diagram?.png) return ["pre", { "data-info": n.attrs.info || null }, ["code", { style: MONO }, 0]];
+    const { png, width, height } = diagram;
+    return ["div", ["img", { src: png, width, height, alt: "流程图", "data-info": n.attrs.info, "data-diagram": n.textContent }]];
+  },
   bullet_list: (n) => ["ul", { "data-loose": n.attrs.tight ? null : "" }, 0],
   ordered_list: (n) => ["ol", { start: n.attrs.start === 1 ? null : n.attrs.start, "data-loose": n.attrs.tight ? null : "" }, 0],
   list_item: (n) => (n.attrs.checked === null ? ["li", 0] : ["li", { "data-checked": String(n.attrs.checked), style: "list-style-type: none" }, 0]),
@@ -64,6 +73,8 @@ export const restoreParagraph = (html) => html.replace(/<span (data-pm-slice=[\s
 /** 表格选了一部分时补成完整的格子；只选了一格里的字，就只要那些字。有序列表从中间选起时，编号接着原来的。 */
 export function tidy(slice, view) {
   const { $from } = view.state.selection;
+  // 单独复制一张图时，粘回来要是一张图，不能变成段落里的一串源码。
+  if (slice.content.childCount === 1 && wholeDiagram(slice.content.firstChild)) return new Slice(slice.content, 0, 0);
   const { content, openStart, openEnd } = tidyLevel(slice.content, slice.openStart, slice.openEnd, $from, 1);
   return new Slice(content, openStart, openEnd);
 }
