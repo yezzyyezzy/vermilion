@@ -158,8 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         switch menuItem.action {
         case #selector(finish(_:)), #selector(dismissReview(_:)): return model.canFinish
         case #selector(commentSelection(_:)): return model.canFinish
-        case #selector(toggleComments(_:)): return model.annotationCount > 0
-        case #selector(previousAnnotation(_:)), #selector(nextAnnotation(_:)): return model.annotationCount > 0
+        case #selector(toggleComments(_:)): return model.hasCards
+        case #selector(previousAnnotation(_:)), #selector(nextAnnotation(_:)): return model.hasCards
         default: return true
         }
     }

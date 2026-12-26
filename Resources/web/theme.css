@@ -124,6 +124,11 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--link); outl
 .card.long .more { display: block; }
 .card .quote { color: var(--muted); overflow-wrap: anywhere; }
 .card .quote.cut { text-decoration: line-through var(--mark); }
+.card .reply { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.card .reply:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.reply .avatar { background: var(--muted); }
+.reply.question .when { color: var(--text); font-weight: 500; }
+.said { white-space: pre-wrap; overflow-wrap: anywhere; }
 .card .actions { display: none; gap: 10px; color: var(--muted); font-size: 12px; }
 .card:hover .actions, .card.active .actions, .card:focus-within .actions { display: flex; }
 .actions button:hover { color: var(--text); }

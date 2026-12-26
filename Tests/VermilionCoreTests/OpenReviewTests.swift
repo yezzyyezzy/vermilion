@@ -113,6 +113,76 @@ import Testing
         #expect(OpenReview(session: session, store: box.store).changed == [1])
     }
 
+    private func sent(_ call: WebCall?) throws -> [String: Any] {
+        let argument = try #require(call).argument
+        return try #require(JSONSerialization.jsonObject(with: Data(argument.utf8)) as? [String: Any])
+    }
+
+    /// 网页排好版以后，交给它的上一轮批注。
+    private func earlier(_ document: DocumentController) throws -> [[String: Any]] {
+        let generation = try #require(sent(document.load(force: true))["generation"] as? Int)
+        let page = render(try MarkdownFile.load(document.path).text)
+        let call = try document.handle(.rendered(generation: generation, text: page.text, blocks: page.blocks, headings: []))
+        return try #require(sent(call)["earlier"] as? [[String: Any]])
+    }
+
+    /// 连着三轮：每一轮都看到上一轮的批注和回应，位置对得上，编号不和这一轮的混。
+    @Test func repliesUnderEarlierNotes() throws {
+        let a = try box.write("a.md", "甲文第一句很长\n乙句要改掉\n"), b = try box.write("b.md", "丙文第一句很长\n")
+        let first = OpenReview(session: try box.store.open(paths: [a, b], client: "claude-code"), store: box.store)
+        #expect(try earlier(first.current).isEmpty)
+        try annotate(first.current, "甲文第一句很长", "一")
+        try annotate(first.current, "乙句要改掉", "二")
+        first.select(1)
+        try annotate(first.current, "丙文第一句很长", "三")
+        try first.finish(.changesRequested)
+
+        try box.write("a.md", "新加一行\n甲文第一句很长\n完全不同\n")
+        let next = try box.store.open(paths: [a, b], client: "claude-code", previousSessionId: first.session.id, replies: [
+            Reply(annotationId: "a2", status: .done, message: "改了"), Reply(annotationId: "b1", status: .question, message: "哪一种？"),
+            Reply(annotationId: "a9", status: .declined, message: "编号写错"),
+        ])
+        let second = OpenReview(session: next, store: box.store)
+        let notes = try earlier(second.current)
+        #expect(notes.map { $0["id"] as? String } == ["earlier-a1", "earlier-a2", "earlier-?0"])
+        #expect(notes.map { ($0["replies"] as? [Any])?.count } == [0, 1, 1])
+        #expect(notes[0]["start"] as? Int == 5 && notes[0]["end"] as? Int == 12)
+        #expect(notes[1]["start"] as? Int == notes[1]["end"] as? Int && notes[1]["quote"] as? String == "乙句要改掉")
+        #expect(second.documents[1].earlier.map(\.replies.first?.status) == [.question])
+        #expect(second.items.isEmpty)      // 旧批注不算这一轮的
+
+        // 审到一半补来的回应也收得到。
+        _ = try box.store.open(paths: [a], client: "claude-code", replies: [Reply(annotationId: "a1", status: .partial, message: "补")])
+        #expect(second.refreshRequest() && !second.refreshRequest())
+        #expect(second.current.earlier[0].replies.map(\.message) == ["补"])
+
+        try annotate(second.current, "完全不同", "四")
+        try second.finish(.changesRequested)
+        #expect(second.documents.allSatisfy { $0.earlier.isEmpty })   // 送回以后只留这一轮的
+
+        // 第三轮只送一份：看到的是第二轮的，不是第一轮的。
+        let third = OpenReview(session: try box.store.open(paths: [a], client: "claude-code", previousSessionId: second.session.id,
+            replies: [Reply(annotationId: "a1", status: .done, message: "好")]), store: box.store)
+        #expect(third.current.earlier.map(\.annotation?.body) == ["四"] && third.current.earlier[0].replies.count == 1)
+        try third.finish(.approved)
+
+        // 没说接着哪一轮，也没有回应：当成新的审阅。
+        let fresh = OpenReview(session: try box.store.open(paths: [a], client: "claude-code"), store: box.store)
+        #expect(fresh.current.earlier.isEmpty)
+    }
+
+    /// 上一轮批过的文件这一轮没有送审，它的回应放在第一份里。
+    @Test func repliesForFilesLeftOut() throws {
+        let a = try box.write("a.md", "甲文\n"), b = try box.write("b.md", "乙文\n")
+        let first = OpenReview(session: try box.store.open(paths: [a, b], client: "agy"), store: box.store, showing: b)
+        try annotate(first.current, "乙文", "改")
+        try first.finish(.changesRequested)
+        let next = try box.store.open(paths: [a], client: "agy", previousSessionId: first.session.id,
+                                      replies: [Reply(annotationId: "b1", status: .done, message: "改好了")])
+        let note = try #require(OpenReview(session: next, store: box.store).current.earlier.first)
+        #expect(note.isElsewhere && note.annotation?.quote == "乙文" && note.replies.count == 1)
+    }
+
     @Test func otherEndings() throws {
         let terminal = try box.store.open(path: try box.write("a.md", "甲"), client: "vermilion")
         let open = OpenReview(session: terminal, store: box.store)

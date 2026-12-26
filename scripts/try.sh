@@ -32,5 +32,10 @@ change "$list" 's/当天回退，第二天复盘。/两小时内回退，第二�
 sleep 3
 
 echo
-echo "改完了，再次送审。"
-"$vermilion" review "$report" "$list" --previous "$session" --note "改好了，请看绿线标出的地方"
+echo "改完了，再次送审，带上对每份文件第一条批注的回应。"
+replies="$folder/回应.json"
+cat > "$replies" <<'JSON'
+[{"annotation_id": "a1", "status": "done", "message": "写了具体数字：每月约 390 美元，降幅 21%。"},
+ {"annotation_id": "b1", "status": "question", "message": "负责人先写了值班工程师，要不要写到具体的人？"}]
+JSON
+"$vermilion" review "$report" "$list" --previous "$session" --replies "$replies" --note "改好了，请看绿线标出的地方"

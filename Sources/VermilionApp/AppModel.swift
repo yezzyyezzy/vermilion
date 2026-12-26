@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var annotationCount = 0
     @Published private(set) var draftCount = 0
+    /// 有卡片可看，包括上一轮的回应。
+    @Published private(set) var hasCards = false
     @Published private(set) var unviewed: [String] = []
     @Published private(set) var canFinish = false
     @Published private(set) var canUnlock = false
@@ -77,7 +79,7 @@ final class AppModel: ObservableObject {
                 return
             }
             if let review, review.session.id == id {
-                review.refreshRequest()
+                refreshRequest()
                 refreshQueue()
                 return
             }
@@ -151,10 +153,19 @@ final class AppModel: ObservableObject {
         }
         review?.checkOthers()
         if ticks % 3 == 1 {
-            review?.refreshRequest()
+            refreshRequest()
             refreshQueue()
         }
         updateStatus()
+    }
+
+    /// 审到一半对方补了回应，马上显示出来。
+    private func refreshRequest() {
+        guard let review, review.refreshRequest() else { return }
+        do {
+            if webReady, let call = try review.current.items() { web.run(call) }
+        } catch { notice = "\(error)" }
+        sync()
     }
 
     /// 待审的、对方正在改的，加上现在开着的这次。
@@ -220,6 +231,7 @@ final class AppModel: ObservableObject {
         let items = review?.items ?? []
         annotationCount = items.count
         draftCount = items.filter(\.isDraft).count
+        hasCards = !items.isEmpty || review?.current.earlier.isEmpty == false
         canFinish = review?.phase == .reviewing
         canUnlock = review.map { $0.phase != .reviewing && !$0.isUnlocked } ?? false
         unviewed = canFinish ? review?.unviewed.map(\.lastPathComponent) ?? [] : []
