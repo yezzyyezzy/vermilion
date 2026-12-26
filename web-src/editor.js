@@ -7,6 +7,7 @@ import { Slice } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { EditorState, Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
+import { clipboardSerializer, plainText, restoreParagraph, tidy } from "./clipboard.js";
 import { CJK, parse } from "./parse.js";
 import { schema } from "./schema.js";
 
@@ -335,6 +336,10 @@ export function createEditor(place, { onTransaction, onOpenLink, ...images }) {
     editable: () => editable,
     attributes: { spellcheck: "false", autocorrect: "off", "aria-label": "正文" },
     nodeViews: { image: imageView(images), list_item: listItemView, front_matter: frontMatterView },
+    transformCopied: tidy,
+    clipboardSerializer,
+    clipboardTextSerializer: plainText,
+    transformPastedHTML: restoreParagraph,
     clipboardTextParser: (text) => {
       const { doc } = parse(text, { frontMatter: false });
       return new Slice(doc.content, 1, 1);
