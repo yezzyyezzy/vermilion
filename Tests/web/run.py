@@ -126,7 +126,12 @@ class App:
 
     def type(self, text): self.x("type", "--delay", 15, text); self.pump(.1)
 
-    def note(self, text): self.click("#tools [data-kind=comment]"); self.type(text)
+    def note(self, text):
+        # 文档很大时，松开鼠标后工具条要等一会儿才出来。
+        self.until(lambda: self.js("return !document.getElementById('tools').hidden"), "工具条")
+        self.click("#tools [data-kind=comment]")
+        self.until(lambda: self.js("return document.activeElement.matches('#composer textarea')"), "输入框")
+        self.type(text)
 
     def commit(self): self.send({"messages": self.js("return vermilion.commit()")})
 
@@ -438,7 +443,9 @@ def test_edit_structure():
     # 工具条：标题、列表、链接、目录
     app.drag("para"); app.click("[data-menu=style]"); app.click("[data-block='2']")
     assert app.js("return document.getElementById('style').textContent") == "标题 2"
-    app.click("[data-menu=link]"); app.type("https://e.com/x"); app.shot("12-链接"); app.x("key", "Return"); app.commit()
+    app.click("[data-menu=link]")
+    app.until(lambda: app.js("return document.activeElement.id") == "href", "链接输入框"); app.type("https://e.com/x"); app.shot("12-链接"); app.x("key", "Return")
+    app.until(lambda: app.js("return document.querySelector('#doc a')?.dataset.href") == "https://e.com/x", "加上链接"); app.commit()
     assert read().startswith("## [para](https://e.com/x)\n"), read()
     app.drag("last"); app.click("[data-menu=list]"); app.shot("13-菜单"); app.click("[data-block=ordered_list]"); app.commit()
     assert "\n1. last\n" in read(), read()
@@ -475,6 +482,7 @@ def test_watch_revision():
     def write(text): open(path, "w").write(text); app.send({"poll": True}); app.pump(.4)
     shown = lambda: app.js("return document.getElementById('doc').textContent")
     app.drag("成本大约会下降"); app.note("give numbers"); app.x("key", "Return")
+    app.until(lambda: app.draft()["items"] and not app.draft()["items"][0]["isDraft"], "保存批注")
     app.send({"finish": "changes_requested", "comment": ""}); app.pump(.4)
     assert "give numbers" in cli.communicate(timeout=5)[0]
     assert "客服系统迁移评估" in shown() and app.js("return document.querySelectorAll('.card').length") == 1
@@ -519,7 +527,9 @@ def test_watch_revision():
     # 对方再次送审：同一个页面，位置不变，改动还标着，批注重新开始
     path, cli, session = begin("watch.md", previous=session)
     y = app.js("return scrollY"); app.session = session; app.send({"open": session}); app.pump(.5)
-    assert abs(app.js("return scrollY") - y) < 2 and app.js("return document.querySelectorAll('.card').length") == 0
+    assert abs(app.js("return scrollY") - y) < 2
+    # 只剩上一轮的那条，这一轮还没有批注
+    assert app.js("return [...document.querySelectorAll('.card')].map(c => c.className)") == ["card earlier"]
     assert app.js("return document.querySelectorAll('.changed').length") >= 3
     app.drag("具体取决于用量"); app.note("second"); app.x("key", "Return")
     app.until(lambda: len(app.draft()["items"]) == 1, "第二轮批注"); app.shot("33-第二轮")
@@ -846,16 +856,24 @@ def test_diagram():
 
 def test_one_megabyte():
     sample = open(os.path.join(ROOT, "samples/示例报告.md")).read().split("---\n", 2)[2]
-    path, cli, session = begin("big.md", sample * (1024 * 1024 // len(sample.encode()) + 1))
+    count = 1024 * 1024 // len(sample.encode()) + 1
+    path, cli, session = begin("big.md", "".join(sample.replace("采用新方案后", "第%d组采用新方案后" % i) for i in range(count)))
     app = App(); began = time.time(); app.start(session, path)
     opened = time.time() - began - .3
     app.drag("成本大约会下降", nth=300); app.note("x"); app.type("y"); began = time.time(); app.type("z"); typed = time.time() - began
-    app.click("#composer .save"); assert app.draft()["items"][0]["annotation"]["startLine"] > 10000
+    app.click("#composer .save"); app.until(lambda: app.draft()["items"] and not app.draft()["items"][0]["isDraft"], "保存批注")
+    assert app.draft()["items"][0]["annotation"]["startLine"] > 10000
     r = app.rect("成本大约会下降", 301); app.x("mousemove", int(r[0]) + 5, int(r[1])); app.x("click", 1); app.type("a")
     began = time.time(); app.type("b"); edited = time.time() - began
     app.until(lambda: "ab" in open(path).read().split("---\n")[-1], "存盘")
-    print("1 MB：打开 %.1f 秒，批注打一个字 %.2f 秒，正文打一个字 %.2f 秒，%d 块" % (opened, typed, edited, len(app.log[1]["blocks"])))
-    assert opened < 10 and typed < 1 and edited < 1
+    # 点完成，看着对方改：只算重新排版的时间
+    app.pump(.5); app.send({"finish": "changes_requested", "comment": ""}); app.pump(1)
+    app.js("const load = vermilion.load; vermilion.load = (json) => { const t = performance.now(); load(json); window.took = performance.now() - t; }")
+    text = open(path).read(); open(path, "w").write(text.replace("第200组", "改过的第200组")); app.send({"poll": True})
+    app.until(lambda: app.js("return window.took"), "换上新内容"); revised = app.js("return took") / 1000
+    assert app.js("return [...document.querySelectorAll('.added')].map(e => e.textContent)").count("改过的") == 1
+    print("1 MB：打开 %.1f 秒，批注打一个字 %.2f 秒，正文打一个字 %.2f 秒，对方改一处 %.2f 秒，%d 块" % (opened, typed, edited, revised, len(app.log[1]["blocks"])))
+    assert opened < 10 and typed < 1 and edited < 1 and revised < 3
     assert not app.errors, app.errors
     app.close(); cli.terminate(); cli.wait()
 

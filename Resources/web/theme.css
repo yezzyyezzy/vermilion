@@ -173,10 +173,10 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--link); outl
 /* 左侧的目录：平时是短线，鼠标移上去展开 */
 #outline { position: fixed; z-index: 5; left: 0; top: 50%; transform: translateY(-50%); max-height: 70vh; padding: 8px 6px; overflow: hidden; border: 1px solid transparent; border-radius: 0 12px 12px 0; font-size: 13px; line-height: 18px; user-select: none; -webkit-user-select: none; }
 #outline button { display: block; height: 8px; text-align: left; }
-#outline i { display: block; width: 8px; height: 2px; border-radius: 1px; background: var(--muted); opacity: .6; }
+#outline i { display: block; width: 8px; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--muted) 60%, transparent); }
 #outline .l1 i { width: 16px; }
 #outline .l3 i { width: 5px; }
-#outline .here i { background: var(--text); opacity: 1; }
+#outline .here i { background: var(--text); }
 #outline span { display: none; }
 #outline:hover, #outline:focus-within { overflow-y: auto; background: var(--card); border-color: var(--edge); box-shadow: var(--shadow); }
 #outline:hover button, #outline:focus-within button { width: 240px; height: auto; padding: 5px 10px; border-radius: 7px; }
