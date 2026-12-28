@@ -117,23 +117,77 @@ import Testing
         #expect(try box.store.take(session, includesStale: false)?.messages.map(\.annotationId) == ["a1"])
         try box.store.record([reply("a1")], for: session)
 
-        // 通过第一份：锁住它，第二份照样能批、能送，审阅没结束。
+        // 通过第一份：锁住它的正文，第二份照样能批、能送，审阅没结束。
         try open.approve(0)
         #expect(open.phase == .reviewing && !box.store.isFinished(session))
-        #expect(open.documents.map(\.mode) == [.watch, .review] && open.fileStatus(0) == "已通过" && open.fileStatus(1) == "1 条批注")
+        #expect(open.documents.map(\.isApproved) == [true, false] && open.fileStatus(0) == "已通过" && open.fileStatus(1) == "1 条批注")
         try note(open, second, "乙文第一句", "三")
         try open.sendHeld(in: 1)
         let batch = try #require(try box.store.take(session, includesStale: false))
         #expect(batch.messages.map(\.annotationId) == ["b1", "b2"])
         #expect(ResultText.format(batch, session: session).contains("不要再改：\(open.documents[0].path)\n"))
-        #expect(OpenReview(session: session, store: box.store).documents.map(\.mode) == [.watch, .review])   // 重启后还记得
+        #expect(OpenReview(session: session, store: box.store).documents.map(\.isApproved) == [true, false])   // 重启后还记得
 
         try open.reopen(0)
-        #expect(open.documents[0].mode == .review)
+        #expect(!open.documents[0].isApproved)
         try open.approve(1)
         #expect(open.phase == .reviewing)
         try open.approve(0)
+        #expect(open.isStandby && !box.store.isFinished(session))
+        try open.end()
         #expect(open.phase == .approved && box.store.result(session)?.outcome == .approved)
+    }
+
+    /// 全部通过以后还能补意见，补了就撤回那一份的通过；点「结束审阅」才有结论。
+    @Test func commentsAfterEverythingPassed() throws {
+        let open = try open([try box.write("a.md", "甲文第一句\n"), try box.write("b.md", "乙文第一句\n")]), session = open.session
+        let generation = try show(open)
+        for file in 0..<2 { try open.approve(file) }
+        #expect(open.isStandby && box.store.isStandby(session) && box.store.awaiting().isEmpty)
+        #expect(OpenReview(session: session, store: box.store).isStandby)
+        try open.end(); try open.end()   // 点两次不出错
+        #expect(!open.isStandby)
+
+        let second = try self.open([try box.write("c.md", "丙文第一句\n"), try box.write("d.md", "丁文第一句\n")]), s = second.session
+        let shown = try show(second)
+        #expect(shown > generation)
+        for file in 0..<2 { try second.approve(file) }
+        // 草稿不算，写好的才算。
+        try note(second, shown, "丙文第一句", "草", isDraft: true)
+        #expect(second.isStandby)
+        try note(second, shown, "丙文第一句", "补一条")
+        #expect(!second.isStandby && !second.isApproved(0) && second.isApproved(1))
+        let batch = try #require(try box.store.take(s, includesStale: false))
+        #expect(batch.messages.map(\.text) == ["补一条"] && batch.approvedFiles == [1])
+        try box.store.record([reply(batch.messages[0].annotationId)], for: s)
+        // 再通过（草稿一起送出），再追问一句，也一样；整篇意见撤回正在看的那份。
+        try second.approve(0)
+        _ = try second.handle(.reply(id: batch.messages[0].annotationId, text: "再短些"))
+        #expect(!second.isApproved(0) && box.store.unanswered(s).count == 2)
+        try second.approve(0)
+        try second.sendOverall("口气再直接些")
+        #expect(!second.isApproved(0))
+        try second.approve(0)
+        // 结束时还有没处理的，一起带给对方。
+        #expect(second.isStandby && second.waitingCount() == 3)
+        try second.end()
+        #expect(box.store.result(s)?.outcome == .approved && box.store.unanswered(s).count == 3)
+    }
+
+    /// 没有人在等时说得出来，意见都留着，接上以后送到。
+    @Test func nobodyWaitingIsVisible() throws {
+        let open = try open([try box.write("a.md", "甲文第一句\n")]), session = open.session, start = Date()
+        let generation = try show(open)
+        try open.approve(0, now: start)
+        try box.store.heartbeat(session, waiting: true, now: start)
+        #expect(!open.isAbandoned(now: start) && open.status(now: start) == "已全部通过 · Claude Code 在后台待命，想到什么还能接着批")
+        try box.store.heartbeat(session, waiting: false, serving: true, now: start)      // 按了 Esc
+        #expect(open.isAbandoned(now: start) && open.status(now: start).hasPrefix("已全部通过 · Claude Code 没有在等了，再写的意见会存好"))
+        try note(open, generation, "甲文第一句", "补一条")
+        try box.store.heartbeat(session, waiting: false, serving: false, now: start)     // 退出了终端
+        #expect(open.status(now: start) == "Claude Code 已断开，你的 1 条意见已存好，回到它的会话说「继续审阅」就能接上")
+        #expect(open.resumeLine.contains(session.id))
+        #expect(try box.store.take(session, includesStale: true)?.messages.map(\.text) == ["补一条"])
     }
 
     /// 绿线只标对方改的，用户自己改的不标；用户连着打字时，对方改了两次也接得上。
@@ -218,6 +272,36 @@ import Testing
         #expect(throws: VermilionError.self) { try edit(open, last, "新开头\n\n甲文第一句，我又改\n\n乙文改过\n\n丙文改过\n") }
         #expect(try MarkdownFile.load(path).text == before)
         #expect(try FileManager.default.contentsOfDirectory(atPath: open.session.directory.path).contains { $0.hasPrefix("unsaved-") })
+    }
+
+    /// 后台命令和 MCP 服务是两个进程：后来的接手，先来的悄悄退出，不会两边都等。
+    @Test func laterProcessTakesOver() throws {
+        let session = try open([try box.write("a.md", "甲文第一句\n")]).session, url = session.directory.appendingPathComponent("waiter.json")
+        var looks = 0
+        let end = try LiveWait.run(session, store: box.store, pollInterval: 0.01, isCancelled: {
+            looks += 1
+            if looks == 3 { try? JSONFile.write(Waiter(pid: getpid() + 1, waiting: true, heartbeatAt: Date()), to: url) }
+            return looks > 200
+        }, isSuperseded: { false })
+        #expect(end == .superseded && looks < 10 && box.store.isHeldByOther(session))
+        #expect(!box.store.isHeldByOther(session, now: Date().addingTimeInterval(30)))   // 那边没了
+    }
+
+    /// 只有接入时许可过，才让 Claude Code 用后台命令等。
+    @Test func standbyCommandNeedsPermission() throws {
+        let session = try open([try box.write("a.md", "甲\n")]).session, helper = StandbyCommand.helper
+        func find(_ executable: String = StandbyCommand.helper) -> String? {
+            StandbyCommand.find(session, executable: executable, home: box.root, environment: [:])
+        }
+        #expect(find() == nil)
+        let shipped = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../integrations/claude-code/settings.json").standardized
+        try FileManager.default.createDirectory(at: box.root.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: shipped, to: box.root.appendingPathComponent(".claude/settings.json"))
+        #expect(find() == "\(helper) wait \(session.id)" && find("/tmp/vermilion") == nil)
+        let other = try box.store.open(path: try box.write("b.md", "乙\n"), client: "antigravity-client")
+        #expect(StandbyCommand.find(other, executable: helper, home: box.root, environment: [:]) == nil)
+        try box.write(".gemini/antigravity-cli/settings.json", String(contentsOf: shipped.appendingPathComponent("../../agy/settings.json").standardized, encoding: .utf8))
+        #expect(StandbyCommand.find(other, executable: helper, home: box.root, environment: [:]) == "\(helper) wait \(other.id)")
     }
 
     @Test func statusSaysWhoIsBusy() throws {

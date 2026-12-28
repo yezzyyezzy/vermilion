@@ -83,6 +83,8 @@ public struct SessionStore: Sendable {
     }
 
     public func pending() -> [Session] { all().filter { !isFinished($0) } }
+    /// 还等着用户批的，不算全部通过、只在待命的。
+    public func awaiting() -> [Session] { pending().filter { !isStandby($0) } }
 
     public func latest(path: String) -> Session? { all().last { $0.request.paths.contains(path) } }
 
@@ -178,7 +180,9 @@ public struct SessionStore: Sendable {
         }
 
         return try locked {
-            if var existing = pending().last(where: { !Set($0.request.paths).isDisjoint(with: files.map(\.path)) }) {
+            // 全部通过、也没有没处理的意见，又送来审就是新的一轮。旧的那次由应用收尾。
+            if var existing = pending().last(where: { !Set($0.request.paths).isDisjoint(with: files.map(\.path))
+                && !(isStandby($0) && unanswered($0).isEmpty) }) {
                 let added = files.filter { !existing.request.paths.contains($0.path) }
                 if existing.request.files.count + added.count <= SessionRequest.maxFiles {
                     for file in added {

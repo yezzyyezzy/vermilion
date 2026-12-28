@@ -160,6 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             own("送出这份的批注", #selector(sendHeld(_:)), "\r", [.command, .option]),
             own("整篇意见…", #selector(writeOverall(_:))),
             own("全部通过…", #selector(approveAll(_:))),
+            own("结束审阅", #selector(endReview(_:))),
             .separator(),
             own("批注选中的文字", #selector(commentSelection(_:)), "m", [.command, .option]),
             own("显示或隐藏批注", #selector(toggleComments(_:)), "c", [.option, .shift]),
@@ -178,7 +179,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
-        case #selector(finish(_:)), #selector(commentSelection(_:)): return model.canFinish && !model.isApproved
+        case #selector(finish(_:)): return model.canFinish && (!model.isApproved || model.isStandby)
+        case #selector(commentSelection(_:)): return model.canFinish
+        case #selector(endReview(_:)): return model.isStandby
         case #selector(dismissReview(_:)): return model.canFinish
         case #selector(sendHeld(_:)): return model.isLive && model.heldCount > 0
         case #selector(writeOverall(_:)): return model.isLive
@@ -214,7 +217,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func finish(_ sender: Any?) {
         showWindow()
-        model.beginFinish()
+        if model.isStandby { model.endReview() } else { model.beginFinish() }
+    }
+    @objc private func endReview(_ sender: Any?) {
+        showWindow()
+        model.endReview()
     }
 
     @objc private func setLook(_ sender: NSMenuItem) {
@@ -233,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func approveAll(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "全部通过？"
-        alert.informativeText = "这次审阅会结束。没送出的批注和草稿一起送给对方改。" + (model.unviewed.isEmpty ? "" : "还没打开看过：\(model.unviewed.joined(separator: "、"))")
+        alert.informativeText = "没送出的批注和草稿一起送给对方改。对方继续待命，你还能接着提意见。" + (model.unviewed.isEmpty ? "" : "还没打开看过：\(model.unviewed.joined(separator: "、"))")
         alert.addButton(withTitle: "全部通过")
         alert.addButton(withTitle: "继续审阅")
         if alert.runModal() == .alertFirstButtonReturn { model.approveAll() }

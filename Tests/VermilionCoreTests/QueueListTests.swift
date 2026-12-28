@@ -42,8 +42,13 @@ struct QueueListTests {
         refresh(one)
         #expect(names(list.sections)[0] == ["甲", "a.md", "b.md", "c.md", "|"] && list.sections[0].passedCount == 0)
 
-        // 全部通过，移到最下面，切走以后还找得到。
+        // 全部通过，移到最下面，切走以后还找得到。待命时和结束以后一样。
         for file in 0..<3 { try one.approve(file, now: start) }
+        refresh(one)
+        #expect(names(list.sections) == [["乙", "d.md", "|"]] && names(list.passedSections) == [["甲", "b.md", "|"]])
+        refresh(nil)
+        #expect(list.passedSections.isEmpty && list.passedGroupCount == 1 && !list.showsByItself && list.first?.name == "d.md")
+        try one.end(now: start)
         refresh(one)
         #expect(names(list.sections) == [["乙", "d.md", "|"]] && names(list.passedSections) == [["甲", "b.md", "|"]])
         refresh(nil)
@@ -61,6 +66,41 @@ struct QueueListTests {
         // 过了一天，通过的不再列，等着批的都在。
         refresh(nil, 90000)
         #expect(names(list.sections) == [["乙", "d.md", "|"], ["甲", "b.md", "|"]])
+    }
+
+    /// 一直不点「结束审阅」的不会长期堆着，也不会吵醒对方。
+    @Test func standbyEndsByItself() throws {
+        let queue = ReviewQueue(store: box.store)
+        let one = queue.review(try send("甲", ["a.md"])), two = queue.review(try send("乙", ["b.md"]))
+        try one.approve(0, now: start)
+        try two.approve(0, now: start)
+        try two.sendOverall("还有一句", now: start)
+        try two.approve(0, now: start)
+        _ = queue.groups(current: nil, now: start.addingTimeInterval(80000))
+        #expect(one.isStandby && two.isStandby)
+        _ = queue.groups(current: one, now: start.addingTimeInterval(90000))
+        #expect(one.phase == .approved && box.store.result(one.session)?.isQuiet == true)
+        #expect(two.isStandby)   // 还有意见没处理，不能结束
+        // 对方不会被叫醒，直到它自己取消。
+        var looks = 0
+        let end = try LiveWait.run(one.session, store: box.store, pollInterval: 0.01, isCancelled: { looks += 1; return looks > 3 }, isSuperseded: { false })
+        #expect(end == .cancelled)
+    }
+
+    /// 待命时又送来同一份，是新的一轮，旧的那次收尾；还有意见没处理的，接着原来那次。
+    @Test func newRoundReplacesStandby() throws {
+        let queue = ReviewQueue(store: box.store)
+        let one = queue.review(try send("甲", ["a.md"]))
+        try one.approve(0, now: start)
+        try one.sendOverall("还有一句", now: start)
+        try one.approve(0, now: start)
+        #expect(try send("甲", ["a.md"], minutes: 1).id == one.session.id)
+        _ = try box.store.take(one.session, includesStale: false)
+        try box.store.record([Reply(annotationId: "all", status: .done, message: "好")], for: one.session)
+        let next = try send("甲", ["a.md"], minutes: 2)
+        #expect(next.id != one.session.id)
+        let groups = queue.groups(current: nil, now: start.addingTimeInterval(180))
+        #expect(one.phase == .approved && groups.flatMap(\.entries).map(\.session) == [next.id])
     }
 
     /// 用户收起的会话，只有又来了要批的文件才自己展开。

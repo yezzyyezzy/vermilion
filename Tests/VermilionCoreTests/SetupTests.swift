@@ -133,7 +133,7 @@ private final class Desk {
         _ = try desk.setup.connect(CLITool.allCases)
         for tool in CLITool.allCases { #expect(desk.setup.status(tool).state == .on) }
         #expect(desk.mode(".claude.json") == 0o640)
-        #expect(desk.read(Desk.files[1]) == #"{"permissions":{"deny":["Read(.env)"],"allow":["Bash(ls:*)", "mcp__vermilion__request_review", "mcp__vermilion__reply_and_wait", "mcp__vermilion__get_review"]},"theme":"dark"}"#)
+        #expect(desk.read(Desk.files[1]) == #"{"permissions":{"deny":["Read(.env)"],"allow":["Bash(ls:*)", "mcp__vermilion__request_review", "mcp__vermilion__reply_and_wait", "mcp__vermilion__get_review", "Bash(/Applications/Vermilion.app/Contents/Helpers/vermilion wait:*)"]},"theme":"dark"}"#)
         #expect(!desk.read(Desk.files[2])!.replacingOccurrences(of: "\r\n", with: "").utf8.contains(10))
         for (name, text) in zip(Desk.files, texts) {
             let backups = desk.snapshot().filter { $0.key.hasPrefix(name + ".vermilion-backup-") }
@@ -215,7 +215,7 @@ private final class Desk {
         try FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: false)
         let held = desk
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
-            try? held.put(".claude.json", #"{"它刚写的": 1}"#)
+            _ = try? held.put(".claude.json", #"{"它刚写的": 1}"#)
             rmdir(lock)
         }
         _ = try desk.setup.connect([.claude])

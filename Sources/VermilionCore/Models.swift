@@ -283,6 +283,8 @@ public struct ReviewResult: Codable, Equatable, Sendable {
     public var overallComment: String
     public var files: [FileResult]
     public var completedAt: Date
+    /// 通过以后很久没有新意见，Vermilion 自己结束的。对方不用知道。
+    public var isQuiet: Bool?
 
     public var annotations: [Annotation] { files.flatMap(\.annotations) }
 
@@ -302,6 +304,7 @@ public struct ReviewResult: Codable, Equatable, Sendable {
         outcome = try c.decode(Outcome.self, forKey: .outcome)
         overallComment = try c.decode(String.self, forKey: .overallComment)
         completedAt = try c.decode(Date.self, forKey: .completedAt)
+        isQuiet = try c.decodeIfPresent(Bool.self, forKey: .isQuiet)
         if let files = try c.decodeIfPresent([FileResult].self, forKey: .files) {
             self.files = files
         } else {   // 第 1 版

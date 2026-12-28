@@ -499,6 +499,10 @@ export function createEditor(place, { onTransaction, onOpenLink, onLocked, ...im
       editable = canEdit;
       view.updateState(EditorState.create({ doc, plugins: plugins(doc.type.schema) }));
     },
+    setEditable(canEdit) {
+      editable = canEdit;
+      view.setProps({});   // 让编辑器重新看一遍能不能改
+    },
     showChanges(blocks, difference, fresh) {
       const { tr, doc } = view.state;
       view.dispatch(tr.setMeta(changes, changeSet(doc, blocks, difference, fresh)).setMeta("addToHistory", false));

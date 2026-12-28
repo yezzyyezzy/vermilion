@@ -15,6 +15,9 @@ folder="$root/build/试用/agy-$(date +%m%d-%H%M%S)"
 mkdir -p "$folder/.agents"
 git init -q "$folder"        # 自成一个仓库，AGY 不会把 Vermilion 的代码当成工作区
 cp -R "$root/integrations/agy/skills" "$folder/.agents/skills"
+# 装过 Vermilion 的机器上，全局配置里已经有叫 vermilion 的服务，重名时 AGY 连的是那个。所以试用的另起名字。
+sed -i.bak 's/^vermilion 是 MCP 服务/vermilion-dev 是 MCP 服务/' "$folder/.agents/skills/vermilion-review/SKILL.md"
+rm "$folder/.agents/skills/vermilion-review/SKILL.md.bak"
 
 # 启动 AGY 之前，先按它的办法问一遍 vermilion 有哪些工具。没答对就停在这里，不让用户白等一轮。
 python3 - "$vermilion" <<'PY'
@@ -49,19 +52,22 @@ python3 - "$root/integrations/agy" "$folder" "$vermilion" "$settings" <<'PY'
 import json, os, sys
 source, folder, vermilion, target = sys.argv[1:]
 config = json.load(open(os.path.join(source, "mcp_config.json"), encoding="utf-8"))
-config["mcpServers"]["vermilion"]["command"] = vermilion
+server = config["mcpServers"].pop("vermilion")
+server.update(command=vermilion, env={"VERMILION_STANDBY": "1"})
+config["mcpServers"]["vermilion-dev"] = server
 with open(os.path.join(folder, ".agents", "mcp_config.json"), "w", encoding="utf-8") as out:
     json.dump(config, out, ensure_ascii=False, indent=2)
 
-ours = json.load(open(os.path.join(source, "settings.json"), encoding="utf-8"))["permissions"]["allow"]
+ours = ["mcp(vermilion-dev/*)", "command(%s wait)" % vermilion]
 try:
     with open(os.path.expanduser("~/.gemini/antigravity-cli/settings.json"), encoding="utf-8-sig") as file:
         permissions = json.load(file).get("permissions") or {}
-    permissions["allow"] = (permissions.get("allow") or []) + ours
 except FileNotFoundError:
-    permissions = {"allow": ours}
+    permissions = {}
 except (ValueError, AttributeError, TypeError, OSError):
     sys.exit(0)
+permissions["allow"] = [rule for rule in permissions.get("allow") or [] if rule != "mcp(vermilion/*)"] + ours
+permissions["deny"] = (permissions.get("deny") or []) + ["mcp(vermilion/*)"]     # 这次不用已安装的那个
 with open(target, "w", encoding="utf-8") as out:
     json.dump({"permissions": permissions}, out, ensure_ascii=False, indent=2)
 PY
@@ -69,7 +75,7 @@ arguments=(--mode accept-edits)
 if [ -f "$settings" ]; then
   arguments+=(--settings "$settings")
 else
-  echo "读不懂 AGY 现有的设置，这次不预先许可。AGY 问能不能用 vermilion 时，选「允许」就行。"
+  echo "读不懂 AGY 现有的设置，这次不预先许可。AGY 问能不能用 vermilion-dev 时，选「允许」就行。"
 fi
 
 # 按文件夹登记的 MCP 服务，AGY 要到第一轮开始后才去连，所以第一轮看不到工具，第二轮才有

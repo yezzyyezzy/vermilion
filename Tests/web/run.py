@@ -669,13 +669,24 @@ def test_live_files():
     show(1); app.drag("hello part 1"); app.note("two"); app.x("key", "Return"); app.pump(.2)
     show(0); app.send({"send": ""}); got = ai.receive(app); assert "one" in got and "two" not in got, got
     ai.reply(("a1", "done", "ok")); app.pump(.6); app.send({"approve": 0}); app.pump(.4)
-    app.drag("last line"); assert app.js("return document.getElementById('tools').hidden")
-    app.x("key", "z"); assert app.js("return document.getElementById('news').textContent").startswith("这份已经通过")
+    # 通过以后正文锁住，工具条只剩批注那几个
+    app.drag("last line"); app.x("key", "z")
+    assert app.js("return document.getElementById('news').textContent").startswith("这份已经通过")
+    assert open(paths[0]).read().endswith("last line\n")
+    shown = app.js("return [...document.querySelectorAll('#tools > button')].filter(b => b.offsetWidth).map(b => b.dataset.kind).join()")
+    assert shown == "replace,delete,comment", shown
     app.shot("44-通过一份")
     show(1); app.send({"send": ""}); got = ai.receive(app); assert "two" in got and "已经通过这几份" in got and paths[0] in got, got
     show(2); app.drag("hello part 2"); app.note("three"); app.x("key", "Return"); app.send({"send": ""})
     ai.reply(("b1", "done", "ok")); assert "three" in ai.receive(app); ai.reply(("c1", "done", "ok")); app.pump(.6)
-    app.send({"approve": 1}); app.send({"approve": 2}); assert "审阅结束：通过" in ai.receive(app)
+    app.send({"approve": 1}); app.send({"approve": 2}); app.pump(1)
+    # 全部通过以后对方还在等。再写一条，这份就改回没通过，正文也能改了
+    app.send({"hold": False}); app.drag("last line"); app.note("four"); app.x("key", "Return"); app.pump(.3)
+    got = ai.receive(app); assert "four" in got and paths[2] not in got.split("不要再改：")[1].split("\n")[0], got
+    ai.reply(("c2", "done", "ok")); app.pump(.6)
+    assert app.js("return !document.body.hasAttribute('data-approved') && document.querySelector('.ProseMirror').isContentEditable")
+    app.shot("45-通过后补意见")
+    app.send({"approve": 2}); app.pump(.4); app.send({"end": True}); assert "审阅结束：通过" in ai.receive(app)
     assert not app.errors, app.errors
     app.close(); ai.close()
 

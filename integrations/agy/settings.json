@@ -1,1 +1,1 @@
-{ "permissions": { "allow": ["mcp(vermilion/*)"] } }
+{ "permissions": { "allow": ["mcp(vermilion/*)", "command(/Applications/Vermilion.app/Contents/Helpers/vermilion wait)"] } }

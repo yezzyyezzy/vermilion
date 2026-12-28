@@ -1,12 +1,12 @@
 // 只在 Linux 上测试用：代替 VermilionApp，把真正的 WebKit 页面接到 VermilionCore。
-// 标准输入每行一条 JSON：{"open":ID} {"message":"网页消息"} {"poll":true} {"file":1} {"unlock":true} {"hold":true} {"send":"总体意见"} {"approve":0} {"reopen":0} {"finish":"approved","comment":""}
+// 标准输入每行一条 JSON：{"open":ID} {"message":"网页消息"} {"poll":true} {"file":1} {"unlock":true} {"hold":true} {"send":"总体意见"} {"approve":0} {"reopen":0} {"end":true} {"finish":"approved","comment":""}
 // 标准输出每行一条：{"function":…,"argument":…} 或 {"done":true} 或 {"error":…}
 import Foundation
 import VermilionCore
 
 struct Command: Decodable {
     var open: String?, message: String?, messages: String?, poll: Bool?, file: Int?, unlock: Bool?
-    var finish: Outcome?, comment: String?, hold: Bool?, send: String?, approve: Int?, reopen: Int?
+    var finish: Outcome?, comment: String?, hold: Bool?, send: String?, approve: Int?, reopen: Int?, end: Bool?
 }
 
 func reply(_ object: [String: Any]) {
@@ -48,6 +48,9 @@ while let line = readLine() {
             call = try review?.current.load(force: true)
         } else if let file = command.reopen {
             try review?.reopen(file)
+            call = try review?.current.load(force: true)
+        } else if command.end == true {
+            try review?.end()
             call = try review?.current.load(force: true)
         } else if let outcome = command.finish {
             try review?.setOverallComment(command.comment ?? "")

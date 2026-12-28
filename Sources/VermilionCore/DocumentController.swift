@@ -34,7 +34,7 @@ public final class DocumentController {
     }
     /// 实时批注的对话。nil 表示这次审阅不是实时的。
     var live: LiveReview?
-    /// 只通过了这一份，整次审阅还没结束。
+    /// 已经通过，整次审阅还没结束。正文锁住，但还能批注，批了就撤回通过。
     var isApproved = false
     private var loaded: (file: MarkdownFile, generation: Int)?
     /// 重新加载之前的几份。用户还在打字时网页会晚一点换上新内容，那时送来的改动以它们为底来合并。
@@ -178,7 +178,7 @@ public final class DocumentController {
             let id: String, kind: AnnotationKind, text: String, quote: String, prefix: String
             let start: Int, end: Int, isElsewhere: Bool, replies: [Answer]
         }
-        struct Payload: Encodable { let version: Int, items: [Item], earlier: [Earlier], client: String, overall: Talk? }
+        struct Payload: Encodable { let version: Int, items: [Item], earlier: [Earlier], client: String, overall: Talk?, isApproved: Bool }
         guard let review, let rendered = review.rendered, isRendered else { return nil }
         return try call("setItems", Payload(version: version, items: review.items.map {
             Item(id: $0.annotation.id, kind: $0.annotation.kind, text: $0.annotation.replacement ?? $0.annotation.body,
@@ -194,7 +194,7 @@ public final class DocumentController {
                            start: range?.lowerBound ?? 0, end: range?.upperBound ?? 0, isElsewhere: note.isElsewhere,
                            replies: note.replies.map { Answer(status: $0.status, message: $0.message) })
         }, client: displayName(client: review.session.request.client),
-           overall: review.file == 0 ? talk(CommentMessage.wholeReview).flatMap { $0.said.isEmpty ? nil : $0 } : nil))
+           overall: review.file == 0 ? talk(CommentMessage.wholeReview).flatMap { $0.said.isEmpty ? nil : $0 } : nil, isApproved: isApproved))
     }
 
     /// 一条批注的对话，按网页要的样子。

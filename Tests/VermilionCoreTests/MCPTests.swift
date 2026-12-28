@@ -5,13 +5,14 @@ import Testing
 private final class Client: @unchecked Sendable {
     let box: Sandbox
     var server: MCPServer!
+    var command: String?
     private let lock = NSLock()
     private var lines: [[String: Any]] = []
     private var opened: [Session] = []
 
     init() throws {
         box = try Sandbox()
-        server = MCPServer(store: box.store, openSession: { [unowned self] s in
+        server = MCPServer(store: box.store, standbyCommand: { [unowned self] _ in command }, openSession: { [unowned self] s in
             lock.lock(); opened.append(s); lock.unlock()
         }, write: { [unowned self] data in
             #expect(data.last == 10 && data.filter { $0 == 10 }.count == 1)
@@ -136,10 +137,71 @@ private final class Client: @unchecked Sendable {
         for _ in 0..<200 where c.box.store.waiter(session)?.waiting != false { usleep(10_000) }
         #expect(c.box.store.waiter(session)?.waiting == false)
         #expect(c.count == 0)
+        // 服务还在，只是没有人等。
+        for _ in 0..<200 where c.box.store.waiter(session)?.serving != true { usleep(10_000) }
+        #expect(c.box.store.waiter(session)?.isServing(now: Date()) == true)
         #expect(c.box.store.pending().map(\.id) == [session.id])
         try c.finish(session)
         c.call(2, "get_review", ["session_id": session.id])
         #expect(try c.text(2).0.contains("[a1]"))
+    }
+
+    /// 通过以后补的意见，回应完换成后台命令等，不占住主会话。
+    @Test func standbyWaitsInTheBackground() throws {
+        c.command = "vermilion wait x"
+        c.call(1, "request_review", ["path": try c.box.write("a.md", "甲文第一句\n")])
+        let session = try c.session(), open = OpenReview(session: session, store: c.box.store)
+        func say(_ text: String) throws { try open.live.send([], overall: text) }
+        try say("一")
+        #expect(try c.text(1).0.contains("批注：一"))
+        let reply = [["annotation_id": "all", "status": "done", "message": "好"]]
+        // 还没全部通过时照旧。
+        c.call(2, "reply_and_wait", ["session_id": session.id, "replies": reply])
+        for _ in 0..<200 where c.box.store.waiter(session)?.waiting != true { usleep(10_000) }
+        try open.approve(0)
+        #expect(open.isStandby && c.count == 1)
+        try say("二")
+        #expect(try c.text(2).0.contains("批注：二"))
+        c.call(3, "reply_and_wait", ["session_id": session.id, "replies": reply])
+        #expect(try c.text(3).0.contains("run_in_background") && c.text(3).0.hasSuffix("vermilion wait x"))
+        #expect(!open.isAbandoned())   // 命令起来之前不说没有人等
+        c.call(4, "get_review", ["session_id": session.id])
+        #expect(try c.text(4).0.hasSuffix("vermilion wait x"))
+        // 命令用不了：不带回应再调用一次，照常等。
+        c.call(5, "reply_and_wait", ["session_id": session.id, "replies": []])
+        try say("三")
+        #expect(try c.text(5).0.contains("批注：三"))
+        // 回应时已经有新的，直接给。
+        try say("四")
+        c.call(6, "reply_and_wait", ["session_id": session.id, "replies": [["annotation_id": "all", "status": "done", "message": "三好"]]])
+        #expect(try c.text(6).0.contains("批注：四") || c.text(6).0.contains("run_in_background"))
+    }
+
+    /// 换一个会话接上：get_review 列出来的意见，回应要对得上，不再送第二遍。
+    @Test func resumingAnswersWhatGetReviewListed() throws {
+        c.command = "vermilion wait x"
+        let session = try c.box.store.open(paths: [try c.box.write("a.md", "甲文第一句\n")], client: "claude-code", live: true)
+        let open = OpenReview(session: session, store: c.box.store)
+        try open.approve(0)
+        try open.live.send([], overall: "一")
+        c.call(1, "get_review", ["session_id": session.id])
+        #expect(try c.text(1).0.contains("批注：一"))
+        c.call(2, "reply_and_wait", ["session_id": session.id, "replies": [["annotation_id": "all", "status": "done", "message": "好"]]])
+        #expect(try c.text(2).0.hasSuffix("vermilion wait x"))
+        #expect(c.box.store.unanswered(session).isEmpty && c.box.store.replies(session).answers.count == 1)
+    }
+
+    /// AGY 等 MCP 调用时什么都做不了，所以从送审起就用命令。
+    @Test func agyAlwaysWaitsInTheBackground() throws {
+        c.command = "vermilion wait x"
+        let path = try c.box.write("a.md", "甲文第一句\n")
+        c.send(1, "tools/call", ["name": "request_review", "arguments": ["path": path], "_meta": [
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": ["name": "antigravity-client"]]])
+        let session = try c.session()
+        #expect(try c.text(1).0.hasPrefix("已经请用户审阅。") && c.text(1).0.contains("run_command") && c.text(1).0.hasSuffix("vermilion wait x"))
+        #expect(c.box.store.waiter(session)?.isConnected(now: Date()) == true)
+        try OpenReview(session: session, store: c.box.store).live.send([], overall: "一")
+        #expect(try LiveWait.text(session, store: c.box.store, isCancelled: { false })?.contains("批注：一") == true)
     }
 
     @Test func badArgumentsAreExplainedToTheModel() throws {

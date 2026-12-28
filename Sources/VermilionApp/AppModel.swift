@@ -98,6 +98,10 @@ final class AppModel: ObservableObject {
     /// 实时审阅：批注随时送出，每份文件单独通过。
     @Published private(set) var isLive = false
     @Published private(set) var isApproved = false
+    /// 全部通过了，对方在后台待命，等用户补意见或者点「结束审阅」。
+    @Published private(set) var isStandby = false
+    /// 没有人在等，要用户去叫一声。
+    @Published private(set) var isAbandoned = false
     /// 当前这份文件里写好没送的、送出还没回应的、写了一半没发的回复。
     @Published private(set) var heldCount = 0
     @Published private(set) var waitingCount = 0
@@ -173,7 +177,7 @@ final class AppModel: ObservableObject {
 
     private func isBusy(_ review: OpenReview) -> Bool {
         switch review.phase {
-        case .reviewing: return !review.items.isEmpty || isFinishing
+        case .reviewing: return isFinishing || !review.isStandby && !review.items.isEmpty
         case .revising: return true
         case .approved, .dismissed: return false
         }
@@ -256,8 +260,14 @@ final class AppModel: ObservableObject {
     private func refreshQueue() {
         var next = list
         next.currentID = currentID
+        let phase = review?.phase
         next.update(reviews.groups(current: review))
         if next != list { list = next }
+        // 待命太久，刚刚自己结束了。
+        if phase != review?.phase {
+            reload(force: true)
+            sync()
+        }
     }
 
     // MARK: 左侧
@@ -279,6 +289,8 @@ final class AppModel: ObservableObject {
     private func updateStatus() {
         let text = review?.status() ?? (reader == nil ? "" : "只阅读")
         if text != status { status = text }
+        let abandoned = review?.isAbandoned() == true
+        if abandoned != isAbandoned { isAbandoned = abandoned }
     }
 
     /// 返回 true 表示内容变了，已经让网页重新排版。
@@ -313,13 +325,14 @@ final class AppModel: ObservableObject {
         if isLive, let review {
             let file = review.index
             isApproved = review.isApproved(file)
+            isStandby = review.isStandby
             heldCount = review.held(in: file).count
             draftCount = review.unsent(in: file).filter(\.isDraft).count
             waitingCount = review.waitingCount(in: file)
             othersLeft = review.documents.indices.filter { $0 != file && !review.isApproved($0) }
                 .map { review.documents[$0].path.lastPathComponent }
         } else {
-            (isApproved, heldCount, waitingCount, othersLeft) = (false, 0, 0, [])
+            (isApproved, isStandby, heldCount, waitingCount, othersLeft) = (false, false, 0, 0, [])
         }
         updateStatus()
     }
@@ -387,8 +400,8 @@ final class AppModel: ObservableObject {
         guard canFinish, !isFinishing, !isApproved else { return }
         commitComposer { [self] in
             sync()
-            // 没有要确认的，而且还能撤回，就不多问一句。
-            if isLive, !othersLeft.isEmpty, heldCount + draftCount + waitingCount + unsaidCount == 0 { return approve(all: false) }
+            // 没有要确认的，而且还能接着提意见，就不多问一句。
+            if isLive, heldCount + draftCount + waitingCount + unsaidCount == 0 { return approve(all: false) }
             includeDrafts = true
             isFinishing = true
         }
@@ -407,7 +420,7 @@ final class AppModel: ObservableObject {
             try review.finish(outcome, includeDrafts: includeDrafts)
             isFinishing = false
             shown()
-            let waiting = store.pending().count
+            let waiting = store.awaiting().count
             if waiting > 0 {
                 sidebarVisible = true
                 notice = "还有 \(waiting) 次审阅在等你，在左侧"
@@ -448,7 +461,7 @@ final class AppModel: ObservableObject {
         isWritingOverall = false
     }
 
-    /// 通过当前这份，或者连同其余的一起。全部通过了，这次审阅才结束。
+    /// 通过当前这份，或者连同其余的一起。全部通过以后对方继续待命，点「结束审阅」才结束。
     func approve(all: Bool) {
         guard isLive, let review else { return }
         do {
@@ -469,6 +482,39 @@ final class AppModel: ObservableObject {
             includeDrafts = true
             approve(all: true)
         }
+    }
+
+    /// 结束审阅。对方收到结论就不再等，以后要再送审一次才能提意见。
+    func endReview() {
+        guard isStandby else { return }
+        commitComposer { [self] in
+            sync()
+            guard let review, review.isStandby else { return }
+            let waiting = review.waitingCount(), drafts = review.unsent().count
+            let left = [waiting > 0 ? "还有 \(waiting) 条意见对方没处理完，它会接着改完。" : nil,
+                        drafts > 0 ? "没送出的 \(drafts) 条批注和草稿会一起送给对方改。" : nil,
+                        unsaidCount > 0 ? "有 \(unsaidCount) 条回复写了一半没发出，结束后就发不了了。" : nil].compactMap { $0 }
+            if !left.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = "结束审阅？"
+                alert.informativeText = left.joined(separator: "\n")
+                alert.addButton(withTitle: "结束审阅")
+                alert.addButton(withTitle: "先不结束")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+            }
+            do { try review.end() } catch { notice = "\(error)" }
+            let failure = notice
+            shown()
+            notice = failure
+        }
+    }
+
+    /// 对方没有在等时，用户拿这句话去叫它。
+    func copyResumeLine() {
+        guard let review else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(review.resumeLine, forType: .string)
+        notice = "已复制。贴到原来的会话里就能接上，新开的会话也行"
     }
 
     func reopen() {

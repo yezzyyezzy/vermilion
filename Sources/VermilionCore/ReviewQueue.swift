@@ -28,7 +28,10 @@ public final class ReviewQueue {
         let files = Dictionary(uniqueKeysWithValues: passed.map { ($0.session.id, $0.files) })
         return Conversation.group(active + passed.map { review($0.session) }, now: now).map { conversation in
             QueueGroup(id: conversation.id, title: conversation.title, detail: conversation.detail,
-                       entries: conversation.reviews.flatMap { QueueEntry.list($0, recentlyPassed: files[$0.session.id]) })
+                       entries: conversation.reviews.flatMap {
+                           // 待命的和已结束的一样收起来，正开着的除外。
+                           QueueEntry.list($0, recentlyPassed: files[$0.session.id], isHistory: $0.isStandby && $0 !== current)
+                       })
         }
     }
 
@@ -42,6 +45,12 @@ public final class ReviewQueue {
             review.refreshRequest()
             review.checkChanges(now: now)
         }
+        let ended = listed.filter { review in
+            guard review.isStandby, let index = sessions.firstIndex(where: { $0.id == review.session.id }) else { return false }
+            let isReplaced = sessions[(index + 1)...].contains { !Set($0.request.paths).isDisjoint(with: review.session.request.paths) }
+            return review.endStandby(isReplaced: isReplaced, now: now) && review !== current
+        }
+        listed.removeAll { review in ended.contains { $0 === review } }
         return listed
     }
 

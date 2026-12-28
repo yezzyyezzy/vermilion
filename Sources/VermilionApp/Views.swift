@@ -89,9 +89,15 @@ struct TopBar: View {
             }
             if model.currentID != nil {
                 Text(model.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-                    .lineLimit(1).layoutPriority(1)
+                    .lineLimit(1).truncationMode(.middle).layoutPriority(1)
                 Text(model.status).font(.system(size: 13)).foregroundStyle(Palette.muted)
                     .lineLimit(1).truncationMode(.tail).help(model.status)
+                if model.isAbandoned {
+                    Button("复制接上的话") { model.copyResumeLine() }
+                        .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Palette.text).underline()
+                        .fixedSize()
+                        .help("贴到原来的会话里，对方就会接着处理你的意见")
+                }
             }
             Spacer(minLength: 12)
             LookButton(model: model)
@@ -101,7 +107,7 @@ struct TopBar: View {
                     .help("正文现在锁着，免得和对方互相覆盖。点这里解锁")
             }
             if model.isLive {
-                LiveControls(model: model)
+                LiveControls(model: model).fixedSize()   // 放不下时只缩左边的文字，按钮不折行
             } else if model.canFinish {
                 Button { model.beginFinish() } label: {
                     Text(model.annotationCount > 0 ? "完成 \(model.annotationCount)" : "通过")
@@ -123,8 +129,15 @@ struct LiveControls: View {
     var body: some View {
         HStack(spacing: 12) {
             if model.isApproved {
-                Text("这份已通过").font(.system(size: 13)).foregroundStyle(Palette.changed)
-                quiet("撤回通过", help: "接着批注这份文件") { model.reopen() }
+                Text(model.isStandby ? "已全部通过" : "这份已通过").font(.system(size: 13)).foregroundStyle(Palette.changed)
+                    .help("选中文字就能接着批，这份会改回没通过")
+                quiet("撤回通过", help: "解开正文，自己也能改字") { model.reopen() }
+                if model.isStandby {
+                    quiet("整篇意见", help: "不针对哪一段，对整篇说一句") { model.beginOverall() }
+                    Button { model.endReview() } label: { Text("结束审阅") }
+                        .buttonStyle(MarkButtonStyle())
+                        .help("对方收到结论，不再等你（⌘⇧↩）")
+                }
             } else {
                 Menu {
                     Picker("批注怎么送", selection: Binding(get: { model.sendsImmediately }, set: { model.setSendsImmediately($0) })) {
@@ -145,7 +158,7 @@ struct LiveControls: View {
                 }
                 Button { model.beginFinish() } label: { Text(model.othersLeft.isEmpty ? "通过" : "通过这份") }
                     .buttonStyle(MarkButtonStyle())
-                    .help(model.othersLeft.isEmpty ? "通过，结束审阅（⌘⇧↩）" : "只通过这份，其余的还能接着批（⌘⇧↩）")
+                    .help(model.othersLeft.isEmpty ? "通过。对方继续待命，还能接着提意见（⌘⇧↩）" : "只通过这份，其余的还能接着批（⌘⇧↩）")
             }
         }
     }
@@ -190,7 +203,7 @@ struct OverallSheet: View {
     }
 }
 
-/// 实时审阅的「通过」。只有还有没送的、没处理完的，或者这是最后一份时才会出现。
+/// 实时审阅的「通过」。只有还有没送的、没处理完的时才会出现。
 struct ApproveSheet: View {
     @ObservedObject var model: AppModel
 
@@ -203,10 +216,10 @@ struct ApproveSheet: View {
                 Toggle("把没写完的 \(model.draftCount) 条草稿也送出去", isOn: $model.includeDrafts).font(.system(size: 13))
             }
             if model.unsaidCount > 0 {
-                Text("有 \(model.unsaidCount) 条回复写了一半没发出，通过后就发不了了。").font(.system(size: 13)).foregroundStyle(Palette.mark)
+                Text("有 \(model.unsaidCount) 条回复写了一半没发出，还留在卡片里。").font(.system(size: 13)).foregroundStyle(Palette.muted)
             }
             if model.othersLeft.isEmpty {
-                line("通过后这次审阅就结束了。")
+                line("通过后对方继续待命，你随时能接着提意见，点「结束审阅」才结束。")
             } else {
                 line("只锁住这一份。还没通过的：\(model.othersLeft.joined(separator: "、"))")
             }

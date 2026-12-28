@@ -6,6 +6,7 @@ let usage = """
   vermilion review <文件>... [--note 文字] [--previous 会话ID] [--replies 回应.json] [--wait 秒] [--json]
   vermilion result <会话ID 或文件> [--json]
   vermilion open <文件>
+  vermilion wait <会话ID>
   vermilion mcp
   vermilion setup [status | connect | disconnect] [claude | agy]
   vermilion setup app
@@ -13,6 +14,7 @@ let usage = """
 review  打开 Vermilion 请用户审阅，一直等到有结论。可以写几份文件，一起审
 result  立即取回某次审阅的结果
 open    只打开阅读，不等待
+wait    等用户在这次审阅里补意见，来了就输出并退出。由 Claude Code 放在后台运行
 mcp     作为 MCP 服务运行，由 Claude Code 等工具启动，不用手动运行
 setup   查看、接入或撤销 Claude Code 和 AGY，和应用里的「接入命令行工具」是同一回事。不写哪个就是两个都要。
         setup app 只把应用放进 /Applications
@@ -127,6 +129,7 @@ func review(_ arguments: [String]) throws {
 func mcp() {
     signal(SIGPIPE, SIG_IGN)
     let server = MCPServer(store: .standard(), origin: { OriginFinder().find(client: $0, meta: $1) },
+                           standbyCommand: { StandbyCommand.find($0, executable: Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? "") },
                            openSession: { try openInApp(SessionLink.url(sessionID: $0.id).absoluteString) },
                            write: { try? FileHandle.standardOutput.write(contentsOf: $0) })
     // readLine 会一直卡在读上，所以信号另找线程处理：写好「已断开」再退出。
@@ -159,6 +162,24 @@ func result(_ arguments: [String]) throws {
         exit(3)
     }
     try output(result, session, json: options["--json"] != nil)
+}
+
+func wait(_ arguments: [String]) throws {
+    let (ids, _) = parse(arguments, valued: [], flags: [])
+    guard ids.count == 1 else { fail(usage, code: 2) }
+    let store = SessionStore.standard(), session = try store.session(id: ids[0])
+    guard session.request.live else { fail("这次审阅不是实时的，用 vermilion result 取结果", code: 2) }
+    do {
+        guard let text = try LiveWait.text(session, store: store, isCancelled: { interrupted != 0 }) else {
+            if interrupted != 0 { exit(130) }
+            print("已经有另一次等待接手，不用处理，也不用再等。")
+            return
+        }
+        print(text)
+    } catch {
+        // 多半是沙箱不让写会话文件夹。
+        fail("等不了：\(error)\n改为调用 reply_and_wait，replies 传空数组。", code: 1)
+    }
 }
 
 func open(_ arguments: [String]) throws {
@@ -212,6 +233,7 @@ do {
     switch arguments.first {
     case "review": try review(Array(arguments.dropFirst()))
     case "result": try result(Array(arguments.dropFirst()))
+    case "wait": try wait(Array(arguments.dropFirst()))
     case "open": try open(Array(arguments.dropFirst()))
     case "mcp":
         guard arguments.count == 1 else { fail(usage, code: 2) }

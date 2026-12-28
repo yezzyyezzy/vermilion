@@ -228,6 +228,8 @@ body:not([data-mode=review]) #tools [data-kind], body:not([data-mode=review]) #t
 [data-format=code] .gone { margin: 0; }
 [data-format=code] #tools :is([data-menu], [data-mark], i) { display: none; }
 [data-format=code]:not([data-mode=review]) #tools { display: none; }
+/* 通过以后正文锁住，只能批注。 */
+[data-approved] #tools > :not([data-kind]) { display: none; }
 [data-format=code] .hljs-attr { color: var(--link); }
 .hljs-bullet, .hljs-symbol, .hljs-selector-class, .hljs-selector-id { color: var(--c2); }
 .hljs-name, .hljs-selector-tag, .hljs-addition { color: var(--c1); }

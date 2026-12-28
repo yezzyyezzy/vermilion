@@ -26,6 +26,8 @@ public struct CommentLog: Codable, Equatable, Sendable {
     public var userEdits = 0
     /// 已经通过的文件，是会话里的第几份。
     public var approvedFiles: [Int] = []
+    /// 最后一次通过的时间，用来判断待命了多久。
+    public var approvedAt: Date?
     public init() {}
 }
 
@@ -84,6 +86,17 @@ extension SessionStore {
         return comments(session).messages.filter { !replies.isAnswered($0) }
     }
 
+    /// 全部文件都通过了，用户还没点「结束审阅」。对方照样在等，随时能补意见。
+    public func isStandby(_ session: Session) -> Bool {
+        guard session.request.live, !isFinished(session) else { return false }
+        return Set(comments(session).approvedFiles).isSuperset(of: session.request.files.indices)
+    }
+
+    /// 另一个进程正在等这次审阅。
+    func isHeldByOther(_ session: Session, now: Date = Date()) -> Bool {
+        waiter(session).map { $0.pid != getpid() && $0.isConnected(now: now) } ?? false
+    }
+
     /// 取走该处理的批注，并记下送出过。includesStale：对方重新开始时，把以前漏掉的也送一遍。
     func take(_ session: Session, includesStale: Bool, now: Date = Date()) throws -> LiveBatch? {
         let log = comments(session)
@@ -131,21 +144,26 @@ struct LiveBatch: Equatable {
 }
 
 /// 等下一条批注，或者等到结论。
-enum LiveWait {
+public enum LiveWait {
     enum End: Equatable { case comments(LiveBatch), finished(ReviewResult), cancelled, superseded }
 
     static func run(_ session: Session, store: SessionStore, includesStale: Bool = false, pollInterval: TimeInterval = 0.5,
                     heartbeatInterval: TimeInterval = 5, isCancelled: () -> Bool, isSuperseded: () -> Bool) throws -> End {
         var lastBeat = Date.distantPast
         while true {
-            // 已经有新的等待接手时，心跳归它写。
-            if isSuperseded() { return .superseded }
+            // 已经有新的等待接手时，心跳归它写。它可能在另一个进程里：后台命令，或者另开的会话。
+            if isSuperseded() || lastBeat != .distantPast && store.isHeldByOther(session) { return .superseded }
             if isCancelled() {
                 try? store.heartbeat(session, waiting: false)
                 return .cancelled
             }
             // 先看结论：结论出来以后，剩下的批注和它一起送。
             if let result = store.result(session) {
+                // Vermilion 自己收尾的不叫醒对方：没有要它做的事，叫醒一次就要重读整段对话，白费额度。
+                if result.isQuiet == true {
+                    usleep(UInt32(max(pollInterval, 0.5) * 1_000_000))
+                    continue
+                }
                 try? store.heartbeat(session, waiting: false, serving: true)
                 return .finished(result)
             }
@@ -240,10 +258,13 @@ public final class LiveReview {
         return true
     }
 
-    func setApproved(_ file: Int, _ approved: Bool) throws {
+    func setApproved(_ file: Int, _ approved: Bool, now: Date = Date()) throws {
         var next = log
         next.approvedFiles.removeAll { $0 == file }
-        if approved { next.approvedFiles.append(file) }
+        if approved {
+            next.approvedFiles.append(file)
+            next.approvedAt = now
+        }
         try save(next)
     }
 
@@ -273,6 +294,8 @@ public final class LiveReview {
     }
 
     var lastDelivery: Date? { replies.deliveredAt }
+    /// 两边最后一次有动静。
+    var lastActivity: Date? { ([log.approvedAt, log.messages.last?.sentAt, replies.answers.last?.at] as [Date?]).compactMap { $0 }.max() }
     var states: [ThreadState] { Set(log.messages.map(\.annotationId)).map { thread($0).state } }
 
     private func state(_ last: CommentMessage?, _ answer: ReplyLog.Answer?) -> ThreadState {

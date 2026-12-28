@@ -79,10 +79,11 @@ public final class OpenReview {
 
     /// 处理当前文件的网页消息。实时审阅走这里，批注和正文的变化才会送给对方。
     public func handle(_ message: WebMessage) throws -> WebCall? {
-        guard isLive, phase == .reviewing, !isApproved(index) else { return try current.handle(message) }
+        guard isLive, phase == .reviewing else { return try current.handle(message) }
         switch message {
         case .reply(let id, let text):
             try live.followUp(id, text)
+            try reopen(index)
             return try current.items()
         case .remove(let id) where live.isSent(id):
             guard try live.withdraw(id) else { throw VermilionError.system("对方已经收到这条批注，收不回来了，可以接着往下说") }
@@ -93,6 +94,8 @@ public final class OpenReview {
         let call = try current.handle(message)
         if case .edited = message { try live.noteUserEdit() }
         try live.moved(current.review?.items.map(\.annotation) ?? [])
+        // 通过以后又写了批注，就是还没通过。草稿不算。
+        if case .save(_, _, _, _, _, _, false) = message { try reopen(index) }
         if sendsImmediately, case .save(_, _, _, _, _, _, false) = message { try sendHeld(in: index) }
         // 送出以后卡片上的状态也变了。
         if case .save = message { return try current.items() }
@@ -123,31 +126,52 @@ public final class OpenReview {
     public func sendOverall(_ text: String, now: Date = Date()) throws {
         guard isLive, phase == .reviewing else { return }
         try live.send([], overall: text, now: now)
+        // 对方可能会改正在看的这份，改完要再看一眼。
+        try reopen(index)
     }
 
     public func isApproved(_ file: Int) -> Bool { live.log.approvedFiles.contains(file) }
 
-    /// 通过一份文件：只锁住这一份，别的照样能批。全部通过了，这次审阅才结束。
+    /// 全部通过了，对方还在后台待命：随时能补意见，用户点「结束审阅」才结束。
+    public var isStandby: Bool { isLive && phase == .reviewing && documents.indices.allSatisfy(isApproved) }
+
+    /// 通过一份文件：只锁住这一份的正文，别的照样能批。
     public func approve(_ file: Int, includeDrafts: Bool = true, now: Date = Date()) throws {
         guard isLive, phase == .reviewing, documents.indices.contains(file) else { return }
         try sendHeld(in: file, includeDrafts: includeDrafts, now: now)
-        try live.setApproved(file, true)
-        documents[file].mode = .watch
+        try live.setApproved(file, true, now: now)
         documents[file].isApproved = true
-        if documents.indices.allSatisfy(isApproved) { try finish(.approved, includeDrafts: includeDrafts, now: now) }
+    }
+
+    /// 结束审阅：没送出的一起送给对方，它改完就停。
+    public func end(includeDrafts: Bool = true, now: Date = Date()) throws {
+        guard isStandby else { return }
+        try sendHeld(includeDrafts: includeDrafts, now: now)
+        try finish(.approved, includeDrafts: includeDrafts, now: now)
+    }
+
+    /// 待命多久没有动静就自己结束。等待不耗额度，只是不想让它们一直堆着。
+    static let standbyLimit: TimeInterval = 24 * 3600
+
+    /// 待命太久，或者同样的文件又送来新的一轮：悄悄结束，不叫醒对方。还有意见没处理的不动。
+    @discardableResult
+    func endStandby(isReplaced: Bool, now: Date) -> Bool {
+        guard isStandby, waitingCount() == 0, unsent().isEmpty,
+              isReplaced || now.timeIntervalSince(live.lastActivity ?? now) >= OpenReview.standbyLimit else { return false }
+        return (try? finish(.approved, isQuiet: true, now: now)) != nil
     }
 
     /// 撤回一份的通过。整次审阅结束以后就不能了。
     public func reopen(_ file: Int) throws {
         guard isLive, phase == .reviewing, isApproved(file) else { return }
         try live.setApproved(file, false)
-        documents[file].mode = .review
         documents[file].isApproved = false
     }
 
     public func followUp(_ id: String, _ text: String, now: Date = Date()) throws {
         guard isLive, phase == .reviewing else { return }
         try live.followUp(id, text, now: now)
+        if let file = live.log.messages.last?.file { try reopen(file) }
     }
 
     /// 返回 true 表示有新的回应或状态变了。
@@ -157,11 +181,12 @@ public final class OpenReview {
     // MARK: 结论
 
     @discardableResult
-    public func finish(_ outcome: Outcome, includeDrafts: Bool = true, now: Date = Date()) throws -> ReviewResult {
-        let result = ReviewResult(
+    public func finish(_ outcome: Outcome, includeDrafts: Bool = true, isQuiet: Bool = false, now: Date = Date()) throws -> ReviewResult {
+        var result = ReviewResult(
             sessionId: session.id, outcome: outcome,
             overallComment: overallComment.trimmingCharacters(in: .whitespacesAndNewlines),
             files: documents.compactMap { $0.review?.result(includeDrafts: includeDrafts) }, completedAt: now)
+        if isQuiet { result.isQuiet = true }
         // 先存好用户看到的内容，再写结论：结论一出现，对方就可能开始改文件。
         for (file, document) in documents.enumerated() {
             if let text = try? MarkdownFile.load(document.path).text { try store.saveReviewed(text, for: session, file: file) }
@@ -201,8 +226,12 @@ public final class OpenReview {
         let waiter = store.waiter(session)
         switch phase {
         case .reviewing:
-            if isLive, waiter?.isServing(now: now) == true { return liveStatus(name, waiter, now) }
-            guard waiter?.isConnected(now: now) == true else { return "\(name) 已断开，批注会保留" }
+            let passed = isStandby ? "已全部通过 · " : ""
+            if isLive, waiter?.isServing(now: now) == true { return passed + liveStatus(name, waiter, now) }
+            guard waiter?.isConnected(now: now) == true else {
+                return passed + "\(name) 已断开，" + (isLive ? kept : "批注会保留")
+            }
+            if isStandby { return "已全部通过 · \(name) 在后台待命，想到什么还能接着批" }
             return "\(name) 在等你" + (session.request.note.map { " · \($0)" } ?? "")
         case .approved:
             let left = isLive && waiter?.isServing(now: now) == true ? waitingCount() : 0
@@ -232,12 +261,29 @@ public final class OpenReview {
         return recent.map { "\(name) 正在修改 · \($0)" } ?? "批注已送回，\(name) 正在处理"
     }
 
+    private var kept: String {
+        let count = waitingCount()
+        return (count > 0 ? "你的 \(count) 条意见已存好" : "再写的意见会存好") + "，回到它的会话说「继续审阅」就能接上"
+    }
+
+    /// 没有人在等。写下的意见都留着，但要用户去叫一声。
+    public func isAbandoned(now: Date = Date()) -> Bool {
+        guard isLive, phase == .reviewing else { return false }
+        let waiter = store.waiter(session)
+        return waiter?.isConnected(now: now) != true && !(waiter?.isServing(now: now) == true && live.states.contains(.working))
+    }
+
+    /// 贴给对方就能接上。写明会话，新开的对话也认得。
+    public var resumeLine: String {
+        "继续审阅：调用 vermilion 的 get_review，session_id 是 \(session.id)，按它说的接着做。文件：\(session.request.paths.joined(separator: "、"))"
+    }
+
     /// 对方取走了批注，还没有回来等下一条。
     private func liveStatus(_ name: String, _ waiter: Waiter?, _ now: Date) -> String {
         let working = live.states.filter { $0 == .working }.count
         guard working > 0 else {
             // 回应和接着等是同一次调用，所以都回应了却没在等，就是停下了。
-            return "\(name) 没有在等了，去终端对它说一声「继续」，批注会保留"
+            return "\(name) 没有在等了，" + kept
         }
         let since = live.lastDelivery.map { now.timeIntervalSince($0) } ?? 0
         if since >= 180 { return "\(name) 处理了 \(Int(since / 60)) 分钟还没回应，可能在终端等你" }
@@ -284,7 +330,7 @@ public final class OpenReview {
                 document.baseline = store.reviewed(session, file: file) ?? document.baseline ?? store.snapshot(session, file: file)
                 _ = document.contentChanged()
                 document.isApproved = isApproved(file)
-                document.mode = document.isApproved ? .watch : .review
+                document.mode = .review
             }
         } else {
             document.isApproved = false

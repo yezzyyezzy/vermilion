@@ -10,12 +10,12 @@ public struct QueueEntry: Identifiable, Equatable, Sendable {
     /// 等用户批。这样的不会自动收起。
     public let isWaiting: Bool
     public let isPassed: Bool
-    /// 整次审阅都已通过，留在左侧只为了找得回来。
+    /// 整次审阅都已通过，留在左侧只为了找得回来，或者想补意见。
     public let isHistory: Bool
     public var id: String { "\(session)#\(file)" }
 
     /// recentlyPassed 是已结束的审阅里还要列出的文件，nil 表示这次审阅还没结束或正开着。
-    static func list(_ open: OpenReview, recentlyPassed: [Int]?) -> [QueueEntry] {
+    static func list(_ open: OpenReview, recentlyPassed: [Int]?, isHistory: Bool = false) -> [QueueEntry] {
         let paths = open.session.request.paths, names = paths.map { ($0 as NSString).lastPathComponent }
         return (recentlyPassed ?? Array(open.documents.indices)).map { file in
             // 几份文件重名时，带上所在文件夹。
@@ -25,7 +25,7 @@ public struct QueueEntry: Identifiable, Equatable, Sendable {
             return QueueEntry(session: open.session.id, file: file, name: name, detail: open.fileStatus(file),
                               isChanged: open.changed.contains(file) && !isPassed,
                               isWaiting: open.phase == .reviewing && !isPassed, isPassed: isPassed,
-                              isHistory: recentlyPassed != nil)
+                              isHistory: isHistory || recentlyPassed != nil)
         }
     }
 }

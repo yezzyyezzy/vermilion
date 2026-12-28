@@ -25,18 +25,22 @@ public final class MCPServer: @unchecked Sendable {
     private let openSession: (Session) throws -> Void
     private let write: (Data) -> Void
     private let origin: (String, [String: Any]) -> Origin?
+    private let standbyCommand: (Session) -> String?
     private let lock = NSLock()                             // 保护输出和下面几个字段
     private var running: [String: Cancellation] = [:]       // 请求 ID -> 取消标记
     private var legacyClient: String?
     private var delivered: [String: Session] = [:]          // 批注已送回、还没有下一轮的会话，替它们继续写心跳
     private var isServing = false
+    private var starting: [String: Date] = [:]              // 会话 ID -> 后台命令最晚什么时候该起来，之前先不说没有人等
     private var turns: [String: Int] = [:]                  // 会话 ID -> 第几次等待。只有最新的那次能取批注
 
-    /// openSession 负责把会话显示到应用里；write 每次收到完整的一行；origin 按客户端名称和这次调用的 _meta 查它是哪个会话。
+    /// openSession 负责把会话显示到应用里；write 每次收到完整的一行；origin 按客户端名称和这次调用的 _meta 查它是哪个会话；
+    /// standbyCommand 给出对方可以放在后台等批注的命令，不能用就返回 nil。
     public init(store: SessionStore, origin: @escaping (String, [String: Any]) -> Origin? = { _, _ in nil },
-                openSession: @escaping (Session) throws -> Void, write: @escaping (Data) -> Void) {
+                standbyCommand: @escaping (Session) -> String? = { _ in nil }, openSession: @escaping (Session) throws -> Void, write: @escaping (Data) -> Void) {
         self.store = store
         self.origin = origin
+        self.standbyCommand = standbyCommand
         self.openSession = openSession
         self.write = write
     }
@@ -100,11 +104,18 @@ public final class MCPServer: @unchecked Sendable {
                 usleep(5_000_000)
                 guard let self else { return }
                 self.lock.lock(); let sessions = Array(self.delivered.values); self.lock.unlock()
-                for session in sessions where (try? self.store.heartbeat(session, waiting: false, serving: true)) == nil {
+                for session in sessions where !self.isStarting(session) && !self.store.isHeldByOther(session) && (try? self.store.heartbeat(session, waiting: false, serving: true)) == nil {
                     self.stopServing { $0.id == session.id }
                 }
             }
         }.start()
+    }
+
+    private func isStarting(_ session: Session) -> Bool {
+        let hasStarted = store.isHeldByOther(session)
+        lock.lock(); defer { lock.unlock() }
+        if hasStarted { starting[session.id] = nil }
+        return starting[session.id].map { $0 > Date() } ?? false
     }
 
     private func stopServing(_ matches: (Session) -> Bool) {
@@ -198,7 +209,8 @@ public final class MCPServer: @unchecked Sendable {
                                _ cancellation: Cancellation) throws -> String? {
         var previous = try string("previous_session_id", arguments), replies = try replies(arguments)
         // 审阅还没结束就又来请求，等于回应后接着等。
-        if let id = previous, let current = try? store.session(id: id), current.request.live, !store.isFinished(current) {
+        if let id = previous, let current = try? store.session(id: id), current.request.live, !store.isFinished(current),
+           !(store.isStandby(current) && store.unanswered(current).isEmpty) {
             try store.record(replies, for: current)
             (previous, replies) = (nil, [])
         }
@@ -212,7 +224,23 @@ public final class MCPServer: @unchecked Sendable {
             try? store.heartbeat(session, waiting: false)
             throw error
         }
+        if let command = backgroundCommand(session) {
+            return try handOver(session, includesStale: true, "已经请用户审阅。\n" + command)
+        }
         return try wait(session, includesStale: true, cancellation)
+    }
+
+    /// 改由后台命令来等。已经有批注的，直接给。
+    private func handOver(_ session: Session, includesStale: Bool, _ message: String) throws -> String {
+        if let result = store.result(session) { return conclusion(session, result) }
+        if let batch = try store.take(session, includesStale: includesStale) {
+            keepServing(session)
+            return ResultText.format(batch, session: session)
+        }
+        lock.lock(); starting[session.id] = Date().addingTimeInterval(Waiter.staleAfter); lock.unlock()
+        keepServing(session)
+        try? store.heartbeat(session, waiting: true)
+        return message
     }
 
     /// 标题是对方在第一轮里另外起的，一上来就送审时可能还没写好，过一会儿再看几次。
@@ -230,11 +258,29 @@ public final class MCPServer: @unchecked Sendable {
 
     private func replyAndWait(_ arguments: [String: Any], _ meta: [String: Any], _ cancellation: Cancellation) throws -> String? {
         guard let id = try string("session_id", arguments) else { throw VermilionError.system("缺少参数 session_id") }
-        let session = try store.session(id: id)
-        try store.record(try replies(arguments), for: session)
+        let session = try store.session(id: id), replies = try replies(arguments)
+        try store.record(replies, for: session)
         if let origin = origin(session.request.client, meta) { try? store.update(origin, for: session) }
+        // 没有带回应的调用照常等，那是命令用不了时的退路。
+        if !replies.isEmpty, let command = backgroundCommand(session) {
+            return try handOver(session, includesStale: false, "回应已经显示给用户。审阅还没结束，用户可能还会补意见。\n" + command)
+        }
         stopServing { $0.id == session.id }
         return try wait(session, includesStale: false, cancellation)
+    }
+
+    /// 等 MCP 调用时，AGY 的主会话一直被占住，Claude Code 是头两分钟；后台命令都不会。
+    /// 所以 AGY 总是用命令。Claude Code 只在全部通过过以后用，那之前用户正忙着批，少一次往返更省。
+    private func backgroundCommand(_ session: Session) -> String? {
+        let isAGY = displayName(client: session.request.client) == "AGY"
+        guard !store.isFinished(session), isAGY || store.comments(session).approvedAt != nil, let command = standbyCommand(session) else { return nil }
+        let how = isAGY ? "用 run_command 运行下面这条命令，原样运行，不要等它结束，让它留在后台，说一句「已送审」就结束这一轮，不要轮询。用户让你做别的事就照常做。"
+            : "用 Bash 工具在后台运行下面这条命令（run_in_background 设为 true），原样运行，不要轮询，然后接着做别的事。"
+        return """
+        接着等：\(how)\
+        它结束时的输出就是下一批批注或结论，照样处理。运行不了就改为调用 reply_and_wait，replies 传空数组。
+        \(command)
+        """
     }
 
     /// 等下一条批注或结论。
@@ -247,7 +293,10 @@ public final class MCPServer: @unchecked Sendable {
         let end = try LiveWait.run(session, store: store, includesStale: includesStale, isCancelled: { cancellation.isSet },
                                    isSuperseded: { self.lock.lock(); defer { self.lock.unlock() }; return self.turns[session.id] != turn })
         switch end {
-        case .cancelled: return nil
+        case .cancelled:
+            // 用户按了 Esc，或者对方自己停了：服务还在，只是没有人等，应用要看得出来。
+            keepServing(session)
+            return nil
         case .superseded: return "这次等待已经由后来的一次调用接手，不用处理，也不要再调用。"
         case .comments(let batch):
             // 用户可能中途加了文件，路径以最新的为准。
@@ -278,15 +327,21 @@ public final class MCPServer: @unchecked Sendable {
             session = found
         }
         guard let result = store.result(session) else {
-            let waiting = store.unanswered(session)
-            if !waiting.isEmpty {
-                return (["审阅还没结束，有 \(waiting.count) 条批注没有回应。处理完调用 reply_and_wait，接着等下一条。", "会话：\(session.id)"]
-                    + ResultText.list(waiting, again: [], session)).joined(separator: "\n")
+            // 列出来就算送出过，不然回应对不上这几条，会再送一遍，或者说没有这条批注。
+            if let batch = try store.take(session, includesStale: true) {
+                return (["审阅还没结束，有 \(batch.messages.count) 条批注没有回应。处理完调用 reply_and_wait，接着等下一条。", "会话：\(session.id)"]
+                    + ResultText.body(batch, session)).joined(separator: "\n")
+            }
+            if store.isStandby(session) {
+                return "用户已经全部通过，还没有结束审阅，可能会补意见。\n会话：\(session.id)\n"
+                    + (backgroundCommand(session) ?? "接着等：调用 reply_and_wait，replies 传空数组。")
             }
             if session.request.live, !store.comments(session).messages.isEmpty {
-                return "批注都回应过了，审阅还没结束。调用 reply_and_wait 接着等，replies 传空数组。\n会话：\(session.id)"
+                return "批注都回应过了，审阅还没结束。\n会话：\(session.id)\n"
+                    + (backgroundCommand(session) ?? "接着等：调用 reply_and_wait，replies 传空数组。")
             }
             return "用户还在审阅，还没有结论。不要当成已经通过。\n会话：\(session.id)\n文件：\(session.request.paths.joined(separator: "、"))"
+                + (session.request.live ? "\n" + (backgroundCommand(session) ?? "没有别的等待时，调用 reply_and_wait 接着等，replies 传空数组。") : "")
         }
         return conclusion(session, result)
     }
@@ -351,6 +406,7 @@ public final class MCPServer: @unchecked Sendable {
                 在 Vermilion 应用里打开文件，请用户审阅。Markdown 会排好版，代码、JSON、YAML 等按行显示。会一直等，可能要几十分钟，用户送出批注就返回。\
                 一次交付几份文件时，把它们放进同一次请求。\
                 等待期间不要修改这些文件，不要重复请求，也不要猜测结果。\
+                返回一条命令时，说明改由它在后台等：照它说的运行，命令的输出就是用户的批注。\
                 返回「新批注」时，处理完调用 reply_and_wait 回应并接着等，直到返回「审阅结束」。\
                 返回「需要修改」时，用户是攒到最后一起给的：重新读取文件，全部改好，\
                 再次调用本工具，带上 previous_session_id，并在 replies 里回应每条批注。

@@ -13,14 +13,15 @@ let map;                 // TextMap，和当前正文对应
 let format;              // 这份文件怎么读写，见 formats.js
 let origin;              // 源码的行，以及每一块在哪几行
 let generation = 0, version = 0, docId = null, mode = "read";
-const canComment = () => mode === "review", canEdit = () => mode === "review" || mode === "edit";
+const setApproved = (on) => { approved = on; document.body.toggleAttribute("data-approved", on); };
+const canComment = () => mode === "review", canEdit = () => (mode === "review" && !approved) || mode === "edit";
 let past = null;         // { map, difference }：上一轮看过的内容，和它到现在的改动
 const places = new Map();   // 每份文件看到哪里了，切回来时接着看
 let dirty = false, saveTimer = 0;
 let items = [], activeId = null, commentsShown = true;
 let earlier = [], client = "";   // 上一轮的批注和对方的回应，只看不改
 let composer = null;     // { el, input, id, replyTo, start, end, kind, original, timer, posted }
-let live = false, approved = false;   // 实时批注；这一份已经单独通过
+let live = false, approved = false;   // 实时批注；这一份已经通过：正文锁住，还能批注
 let overall = null;      // 对整篇的意见，和批注一样能来回说
 let waiting = 0;         // 用户正忙着，过一会儿再换上新内容
 let lockTimer = 0, locked = "";
@@ -494,7 +495,7 @@ function edit(item) {
 
 const selected = () => {
   const { from, to, empty } = view.state.selection;
-  if (!canEdit() || empty) return null;
+  if (!(canEdit() || canComment()) || empty) return null;
   const start = map.offset(from), end = map.offset(to);
   return map.text.slice(start, end).trim() ? { start, end } : null;
 };
@@ -763,8 +764,8 @@ news.addEventListener("click", () => {
   news.hidden = true;
 });
 document.addEventListener("keydown", (e) => {
-  if (mode !== "watch" || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("#margin, #outline")) return;
-  if (e.key.length === 1 && e.key !== " ") tell(approved ? "这份已经通过。还想改，点右上角的「撤回通过」" : "正文锁住了，免得和对方互相覆盖。想自己改，点右上角的「自己改」");
+  if ((mode !== "watch" && !approved) || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("#margin, #outline, #composer, #tools")) return;
+  if (e.key.length === 1 && e.key !== " ") tell(approved ? "这份已经通过，正文锁着。选中文字就能接着批；想自己改，点右上角的「撤回通过」" : "正文锁住了，免得和对方互相覆盖。想自己改，点右上角的「自己改」");
 });
 
 // ---- 给 Swift 调用的接口 ----
@@ -784,7 +785,8 @@ window.vermilion = {
     if (keep) flush(); else if (same) { settle(); flush(); } else { if (composer?.replyTo) settle(); closeComposer(); dirty = false; }
     const place = same ? reading() : null, shown = map, cursor = keep ? caret() : null, hadTools = keep && !tools.hidden;
     if (docId && !same) places.set(docId, window.scrollY);
-    ({ docId, generation, mode, isLive: live, isApproved: approved } = next);
+    ({ docId, generation, mode, isLive: live } = next);
+    setApproved(next.isApproved);
     format = formatFor(docId);
     document.body.dataset.mode = mode;
     document.body.dataset.format = format.name;
@@ -829,6 +831,7 @@ window.vermilion = {
     items = next.items.map((i) => (stale && here.has(i.id) && !here.get(i.id).orphaned
       ? { ...i, start: here.get(i.id).start, end: here.get(i.id).end } : i));
     client = next.client;
+    if (approved !== next.isApproved) { setApproved(next.isApproved); editor.setEditable(canEdit()); }   // 又写了批注，就不算通过了
     const placed = new Map(earlier.map((i) => [i.id, i]));   // 已经摆好的留在原处，正文可能又改了
     earlier = next.earlier.map((i) => {
       const old = placed.get(i.id), found = i.end > i.start;

@@ -2,7 +2,7 @@
 
 在 Mac 上批注 AI 写的 Markdown、代码、JSON 和 YAML。名字的意思是朱红，取自用红笔批阅。
 
-Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文档，Vermilion 自己弹出来。你像批作业一样划线、写意见，也可以直接改正文，写完一条，它马上在下面回应并改好，你看着文字一处处变，有疑问就接着说。也可以攒几条一起送。几份文件可以分开送、分开通过，直到你都点了「通过」。
+Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文档，Vermilion 自己弹出来。你像批作业一样划线、写意见，也可以直接改正文，写完一条，它马上在下面回应并改好，你看着文字一处处变，有疑问就接着说。也可以攒几条一起送。几份文件可以分开送、分开通过，直到你都点了「通过」。通过以后它还在后台待命，又想到什么接着批就行，点「结束审阅」才算完；这期间命令行里的会话照常能用。
 
 ![审一份报告：右边是批注和 Claude Code 的回应，绿色是它刚改的地方](docs/images/review.png)
 
@@ -60,7 +60,7 @@ Mermaid 流程图直接画出来：
 | | Claude Code | AGY |
 | --- | --- | --- |
 | 登记服务 | `~/.claude.json` | `~/.gemini/config/mcp_config.json` |
-| 允许调用三个工具 | `~/.claude/settings.json` | `~/.gemini/antigravity-cli/settings.json` |
+| 允许调用三个工具和 `vermilion wait` 这一条命令 | `~/.claude/settings.json` | `~/.gemini/antigravity-cli/settings.json` |
 | 技能说明 | `~/.claude/skills/vermilion-review/` | `~/.gemini/config/skills/vermilion-review/` |
 
 喜欢终端的话，`/Applications/Vermilion.app/Contents/Helpers/vermilion setup connect` 做同样的事。
@@ -93,6 +93,8 @@ Mermaid 流程图直接画出来：
 ## 常见问题
 
 **写完文档没有弹出来。** 输入 `/mcp` 看 vermilion 是否已连接。没有就重新打开命令行工具。AGY 刚启动时可能还没连上，回它一句「继续」。还不行就直接说「用 Vermilion 给我审」。
+
+**顶部写着「没有在等了」或「已断开」。** 你按 Esc 停掉了等待，或者关了终端。写的意见都存着，回到那个会话说「继续审阅」就能接上。会话找不到了，就点「复制接上的话」，贴到新开的会话里。
 
 **接好以后又显示「需要更新」。** 更新过应用，或者 AGY 保存设置时把 Vermilion 的许可换掉了。点一下「更新」就好。
 
