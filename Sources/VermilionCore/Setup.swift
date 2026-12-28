@@ -221,7 +221,7 @@ public struct Setup {
                 guard case .array(let tools)? = reply["result"]?["tools"] else { return [] }
                 return tools.compactMap { $0["name"]?.text }
             }
-        guard Set(names).isSuperset(of: ["request_review", "get_review"]) else {
+        guard Set(names).isSuperset(of: ["request_review", "reply_and_wait", "get_review"]) else {
             throw VermilionError.system("自检没过：vermilion mcp 没有列出审阅工具。它的输出：\(answer.prefix(300))")
         }
     }

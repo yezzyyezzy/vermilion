@@ -56,10 +56,24 @@ final class AppModel: ObservableObject {
     @Published var isFinishing = false
     @Published var overallComment = ""
     @Published var includeDrafts = true
+    /// 实时审阅：批注随时送出，每份文件单独通过。
+    @Published private(set) var isLive = false
+    @Published private(set) var isApproved = false
+    /// 当前这份文件里写好没送的、送出还没回应的、写了一半没发的回复。
+    @Published private(set) var heldCount = 0
+    @Published private(set) var waitingCount = 0
+    @Published private(set) var unsaidCount = 0
+    /// 除了当前这份，还没通过的文件。
+    @Published private(set) var othersLeft: [String] = []
+    @Published var isWritingOverall = false
+    @Published var overallNote = ""
+    /// 写完一条就送，还是攒着等用户点「送出」。
+    @Published private(set) var sendsImmediately = UserDefaults.standard.object(forKey: "sendsImmediately") as? Bool ?? true
 
     var onShowSetup: () -> Void = {}
     let web = WebBridge()
     private let store = SessionStore.standard()
+    private lazy var reviews = ReviewQueue(store: store)
     private var review: OpenReview?
     private var reader: DocumentController?       // 从「打开…」进来的，只阅读
     private var controller: DocumentController? { review?.current ?? reader }
@@ -111,7 +125,9 @@ final class AppModel: ObservableObject {
                 notice = "\(session.request.paths[0].lastPathComponent) 也在等你审，已排在左侧"
                 return
             }
-            show(OpenReview(session: session, store: store, showing: controller?.path))
+            let next = reviews.review(session)
+            next.select(session.request.paths.firstIndex { $0 == controller?.path } ?? 0)
+            show(next)
         } catch { notice = "\(error)" }
     }
 
@@ -139,7 +155,9 @@ final class AppModel: ObservableObject {
         }
         do {
             let session = try store.session(id: entry.session)
-            show(OpenReview(session: session, store: store, showing: session.request.paths[entry.file]))
+            let next = reviews.review(session)
+            next.select(entry.file)
+            show(next)
         } catch { notice = "\(error)" }
     }
 
@@ -147,8 +165,10 @@ final class AppModel: ObservableObject {
         commitComposer { [self] in
             review = next
             reader = nextReader
+            next?.sendsImmediately = sendsImmediately
             overallComment = next?.overallComment ?? ""
             isFinishing = false
+            isWritingOverall = false
             shown()
         }
     }
@@ -168,10 +188,9 @@ final class AppModel: ObservableObject {
 
     private func tick() {
         ticks += 1
-        if webReady, reload(force: false), let review {
-            if review.phase == .reviewing { notice = "文件刚被改动，已重新加载" } else { review.noteChange(review.index) }
-        }
-        review?.checkOthers()
+        if webReady, reload(force: false), let review, review.phase == .reviewing, !review.isLive { notice = "文件刚被改动，已重新加载" }
+        review?.checkChanges()
+        if review?.refreshReplies() == true { showItems() }
         if ticks % 3 == 1 {
             refreshRequest()
             refreshQueue()
@@ -182,44 +201,29 @@ final class AppModel: ObservableObject {
     /// 审到一半对方补了回应，马上显示出来。
     private func refreshRequest() {
         guard let review, review.refreshRequest() else { return }
+        showItems()
+    }
+
+    /// 批注和对话有变化，正文没变。
+    private func showItems() {
         do {
-            if webReady, let call = try review.current.items() { web.run(call) }
+            if webReady, let call = try review?.current.items() { web.run(call) }
         } catch { notice = "\(error)" }
         sync()
     }
 
-    /// 待审的、对方正在改的，加上现在开着的这次。
     private func refreshQueue() {
-        let now = Date()
-        var sessions = store.pending() + store.revising(now: now)
-        if let review, !sessions.contains(where: { $0.id == review.session.id }) { sessions.append(review.session) }
-        let entries = sessions.flatMap { session -> [QueueEntry] in
-            let open = review?.session.id == session.id ? review : nil
-            let paths = session.request.paths, names = paths.map(\.lastPathComponent)
-            return paths.indices.map { file in
+        let entries = reviews.refresh(current: review).flatMap { open -> [QueueEntry] in
+            let paths = open.session.request.paths, names = paths.map(\.lastPathComponent)
+            return open.documents.indices.map { file in
                 // 几份文件重名时，带上所在文件夹。
                 let name = names.filter { $0 == names[file] }.count > 1
                     ? paths[file].split(separator: "/").suffix(2).joined(separator: "/") : names[file]
-                return QueueEntry(session: session.id, file: file, name: name,
-                                  detail: detail(session, file, open, now), isChanged: open?.changed.contains(file) ?? false)
+                return QueueEntry(session: open.session.id, file: file, name: name,
+                                  detail: open.fileStatus(file), isChanged: open.changed.contains(file))
             }
         }
         if entries != queue { queue = entries }
-    }
-
-    private func detail(_ session: Session, _ file: Int, _ open: OpenReview?, _ now: Date) -> String {
-        if let open {
-            let count = open.documents[file].review?.items.count ?? 0
-            switch open.phase {
-            case .reviewing: return count > 0 ? "\(count) 条批注" : open.viewed.contains(file) ? "没有批注" : "还没看"
-            case .revising: return open.changed.contains(file) ? "已改动" : count > 0 ? "\(count) 条批注，还没改" : "没有批注"
-            case .approved: return "已通过"
-            case .dismissed: return "已放弃"
-            }
-        }
-        let name = displayName(client: session.request.client)
-        if store.isFinished(session) { return "\(name) 正在修改" }
-        return store.waiter(session)?.isConnected(now: now) == true ? "\(name) 在等你" : "\(name) 已断开"
     }
 
     private func updateStatus() {
@@ -255,6 +259,18 @@ final class AppModel: ObservableObject {
         canFinish = review?.phase == .reviewing
         canUnlock = review.map { $0.phase != .reviewing && !$0.isUnlocked } ?? false
         unviewed = canFinish ? review?.unviewed.map(\.lastPathComponent) ?? [] : []
+        isLive = canFinish && review?.isLive == true
+        if isLive, let review {
+            let file = review.index
+            isApproved = review.isApproved(file)
+            heldCount = review.held(in: file).count
+            draftCount = review.unsent(in: file).filter(\.isDraft).count
+            waitingCount = review.waitingCount(in: file)
+            othersLeft = review.documents.indices.filter { $0 != file && !review.isApproved($0) }
+                .map { review.documents[$0].path.lastPathComponent }
+        } else {
+            (isApproved, heldCount, waitingCount, othersLeft) = (false, 0, 0, [])
+        }
         updateStatus()
     }
 
@@ -270,9 +286,11 @@ final class AppModel: ObservableObject {
             if let url = ContentPolicy.externalLink(raw) { NSWorkspace.shared.open(url) }
         case .loadImage(let raw):
             if let url = ContentPolicy.externalLink(raw) { web.loadRemoteImage(url, source: raw) }
+        case .unsaid(let count):
+            unsaidCount = count
         default:
             do {
-                if let call = try controller?.handle(message) { web.run(call) }
+                if let call = try review.map({ try $0.handle(message) }) ?? reader?.handle(message) { web.run(call) }
             } catch { notice = "\(error)" }
             sync()
         }
@@ -300,8 +318,11 @@ final class AppModel: ObservableObject {
     // MARK: 结论
 
     func beginFinish() {
-        guard canFinish, !isFinishing else { return }
+        guard canFinish, !isFinishing, !isApproved else { return }
         commitComposer { [self] in
+            sync()
+            // 没有要确认的，而且还能撤回，就不多问一句。
+            if isLive, !othersLeft.isEmpty, heldCount + draftCount + waitingCount + unsaidCount == 0 { return approve(all: false) }
             includeDrafts = true
             isFinishing = true
         }
@@ -329,6 +350,72 @@ final class AppModel: ObservableObject {
             isFinishing = false
             notice = "\(error)"
         }
+    }
+
+    // MARK: 实时
+
+    /// 换送法。改成「写完就送」时，攒着的马上送出去。
+    func setSendsImmediately(_ on: Bool) {
+        guard on != sendsImmediately else { return }
+        UserDefaults.standard.set(on, forKey: "sendsImmediately")
+        sendsImmediately = on
+        review?.sendsImmediately = on
+        if on, isLive { attempt { try $0.sendHeld() } }
+    }
+
+    /// 送出当前这份文件攒着的批注，别的文件不动。
+    func sendHeld() {
+        guard isLive, !isApproved else { return }
+        commitComposer { [self] in attempt { try $0.sendHeld(in: $0.index) } }
+    }
+
+    func beginOverall() {
+        guard isLive, !isWritingOverall else { return }
+        commitComposer { [self] in isWritingOverall = true }
+    }
+
+    func sendOverall() {
+        attempt {
+            try $0.sendOverall(overallNote)
+            overallNote = ""
+        }
+        isWritingOverall = false
+    }
+
+    /// 通过当前这份，或者连同其余的一起。全部通过了，这次审阅才结束。
+    func approve(all: Bool) {
+        guard isLive, let review else { return }
+        do {
+            let file = review.index
+            for other in review.documents.indices where all && other != file && !review.isApproved(other) {
+                try review.approve(other, includeDrafts: includeDrafts)
+            }
+            try review.approve(file, includeDrafts: includeDrafts)
+        } catch { notice = "\(error)" }
+        let failure = notice
+        isFinishing = false
+        shown()
+        notice = failure
+    }
+
+    func approveAll() {
+        commitComposer { [self] in
+            includeDrafts = true
+            approve(all: true)
+        }
+    }
+
+    func reopen() {
+        guard isLive, isApproved, let review else { return }
+        attempt { try $0.reopen(review.index) }
+        shown()
+    }
+
+    private func attempt(_ action: (OpenReview) throws -> Void) {
+        guard let review else { return }
+        do { try action(review) } catch { notice = "\(error)" }
+        showItems()
+        refreshQueue()
     }
 
     /// 正文默认锁住，免得和对方互相覆盖。用户点「自己改」才打开。

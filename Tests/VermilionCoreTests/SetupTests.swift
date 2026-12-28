@@ -29,7 +29,7 @@ private final class Desk {
         try info(version: "1")
         try helper("""
             while read -r line; do case "$line" in *tools/list*)
-            echo '{"id":2,"result":{"tools":[{"name":"request_review"},{"name":"get_review"}]}}';; esac; done
+            echo '{"id":2,"result":{"tools":[{"name":"request_review"},{"name":"reply_and_wait"},{"name":"get_review"}]}}';; esac; done
             """)
     }
 
@@ -133,7 +133,7 @@ private final class Desk {
         _ = try desk.setup.connect(CLITool.allCases)
         for tool in CLITool.allCases { #expect(desk.setup.status(tool).state == .on) }
         #expect(desk.mode(".claude.json") == 0o640)
-        #expect(desk.read(Desk.files[1]) == #"{"permissions":{"deny":["Read(.env)"],"allow":["Bash(ls:*)", "mcp__vermilion__request_review", "mcp__vermilion__get_review"]},"theme":"dark"}"#)
+        #expect(desk.read(Desk.files[1]) == #"{"permissions":{"deny":["Read(.env)"],"allow":["Bash(ls:*)", "mcp__vermilion__request_review", "mcp__vermilion__reply_and_wait", "mcp__vermilion__get_review"]},"theme":"dark"}"#)
         #expect(!desk.read(Desk.files[2])!.replacingOccurrences(of: "\r\n", with: "").utf8.contains(10))
         for (name, text) in zip(Desk.files, texts) {
             let backups = desk.snapshot().filter { $0.key.hasPrefix(name + ".vermilion-backup-") }

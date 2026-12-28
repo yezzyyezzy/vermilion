@@ -29,6 +29,7 @@ public final class MCPServer: @unchecked Sendable {
     private var legacyClient: String?
     private var delivered: [String: Session] = [:]          // 批注已送回、还没有下一轮的会话，替它们继续写心跳
     private var isServing = false
+    private var turns: [String: Int] = [:]                  // 会话 ID -> 第几次等待。只有最新的那次能取批注
 
     /// openSession 负责把会话显示到应用里；write 每次收到完整的一行。
     public init(store: SessionStore, openSession: @escaping (Session) throws -> Void, write: @escaping (Data) -> Void) {
@@ -82,6 +83,10 @@ public final class MCPServer: @unchecked Sendable {
     /// 批注送回以后，用户还开着窗口看修改过程。服务活着就继续写心跳。
     private func keepServing(_ session: Session, _ result: ReviewResult) {
         guard result.outcome == .changesRequested else { return }
+        keepServing(session)
+    }
+
+    private func keepServing(_ session: Session) {
         try? store.heartbeat(session, waiting: false, serving: true)
         lock.lock(); defer { lock.unlock() }
         delivered[session.id] = session
@@ -168,6 +173,7 @@ public final class MCPServer: @unchecked Sendable {
                 switch params["name"] as? String {
                 case "request_review":
                     return try requestReview(arguments, client: client ?? fallback ?? "MCP", cancellation).map(text)
+                case "reply_and_wait": return try replyAndWait(arguments, cancellation).map(text)
                 case "get_review": return text(try getReview(arguments))
                 default: throw RPCError(code: -32602, message: "Unknown tool: \(params["name"] ?? "")")
                 }
@@ -186,20 +192,60 @@ public final class MCPServer: @unchecked Sendable {
     // MARK: 工具
 
     private func requestReview(_ arguments: [String: Any], client: String, _ cancellation: Cancellation) throws -> String? {
-        let session = try store.open(paths: try paths(arguments), client: client,
-                                     note: try string("note", arguments),
-                                     previousSessionId: try string("previous_session_id", arguments),
-                                     replies: try replies(arguments))
+        var previous = try string("previous_session_id", arguments), replies = try replies(arguments)
+        // 审阅还没结束就又来请求，等于回应后接着等。
+        if let id = previous, let current = try? store.session(id: id), current.request.live, !store.isFinished(current) {
+            try store.record(replies, for: current)
+            (previous, replies) = (nil, [])
+        }
+        let session = try store.open(paths: try paths(arguments), client: client, note: try string("note", arguments),
+                                     previousSessionId: previous, replies: replies, live: true)
         stopServing { $0.id == session.request.previousSessionId || !Set($0.request.paths).isDisjoint(with: session.request.paths) }
         try store.heartbeat(session, waiting: true)
         do { try openSession(session) } catch {
             try? store.heartbeat(session, waiting: false)
             throw error
         }
-        guard case .finished(let result) = try ReviewWait.run(session, store: store, staysAfterwards: true, isCancelled: { cancellation.isSet })
-        else { return nil }
-        keepServing(session, result)
-        return ResultText.format(result, resultPath: session.resultURL.path)
+        return try wait(session, includesStale: true, cancellation)
+    }
+
+    private func replyAndWait(_ arguments: [String: Any], _ cancellation: Cancellation) throws -> String? {
+        guard let id = try string("session_id", arguments) else { throw VermilionError.system("缺少参数 session_id") }
+        let session = try store.session(id: id)
+        try store.record(try replies(arguments), for: session)
+        stopServing { $0.id == session.id }
+        return try wait(session, includesStale: false, cancellation)
+    }
+
+    /// 等下一条批注或结论。
+    private func wait(_ session: Session, includesStale: Bool, _ cancellation: Cancellation) throws -> String? {
+        // 对方放弃一次调用时不一定会通知，旧的等待还在。让新的接手，免得批注送给没人收的那次。
+        lock.lock()
+        let turn = (turns[session.id] ?? 0) + 1
+        turns[session.id] = turn
+        lock.unlock()
+        let end = try LiveWait.run(session, store: store, includesStale: includesStale, isCancelled: { cancellation.isSet },
+                                   isSuperseded: { self.lock.lock(); defer { self.lock.unlock() }; return self.turns[session.id] != turn })
+        switch end {
+        case .cancelled: return nil
+        case .superseded: return "这次等待已经由后来的一次调用接手，不用处理，也不要再调用。"
+        case .comments(let batch):
+            // 用户可能中途加了文件，路径以最新的为准。
+            let latest = (try? store.session(id: session.id)) ?? session
+            keepServing(latest)
+            return ResultText.format(batch, session: latest)
+        case .finished(let result):
+            return conclusion(session, result)
+        }
+    }
+
+    private func conclusion(_ session: Session, _ result: ReviewResult) -> String {
+        if result.outcome == .changesRequested {     // 用户选了攒到最后，走原来的一轮一轮
+            keepServing(session, result)
+            return ResultText.format(result, resultPath: session.resultURL.path)
+        }
+        guard !store.comments(session).messages.isEmpty else { return ResultText.format(result, resultPath: session.resultURL.path) }
+        return ResultText.format(result, leftover: store.unanswered(session), session: session)
     }
 
     private func getReview(_ arguments: [String: Any]) throws -> String {
@@ -212,10 +258,17 @@ public final class MCPServer: @unchecked Sendable {
             session = found
         }
         guard let result = store.result(session) else {
+            let waiting = store.unanswered(session)
+            if !waiting.isEmpty {
+                return (["审阅还没结束，有 \(waiting.count) 条批注没有回应。处理完调用 reply_and_wait，接着等下一条。", "会话：\(session.id)"]
+                    + ResultText.list(waiting, again: [], session)).joined(separator: "\n")
+            }
+            if session.request.live, !store.comments(session).messages.isEmpty {
+                return "批注都回应过了，审阅还没结束。调用 reply_and_wait 接着等，replies 传空数组。\n会话：\(session.id)"
+            }
             return "用户还在审阅，还没有结论。不要当成已经通过。\n会话：\(session.id)\n文件：\(session.request.paths.joined(separator: "、"))"
         }
-        keepServing(session, result)
-        return ResultText.format(result, resultPath: session.resultURL.path)
+        return conclusion(session, result)
     }
 
     private func string(_ name: String, _ arguments: [String: Any]) throws -> String? {
@@ -256,16 +309,31 @@ public final class MCPServer: @unchecked Sendable {
 
     static let tools: [[String: Any]] = {
         func string(_ description: String) -> [String: Any] { ["type": "string", "description": description] }
+        func replySchema(_ description: String) -> [String: Any] {
+            [
+                "type": "array",
+                "description": description,
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "annotation_id": string("批注编号，例如 a1、b2"),
+                        "status": ["type": "string", "enum": ["done", "partial", "declined", "question"]],
+                        "message": string("一两句话：怎么改的、为什么没改，或者回答用户的问题"),
+                    ],
+                    "required": ["annotation_id", "status", "message"],
+                ] as [String: Any],
+            ]
+        }
         return [
             [
                 "name": "request_review",
                 "description": """
-                在朱批应用里打开文件，请用户审阅。Markdown 会排好版，代码、JSON、YAML 等按行显示。会一直等到用户给出结论，可能要几十分钟。\
-                一次交付几份文件时，把它们放进同一次请求，用户会一起审完再答复。\
+                在朱批应用里打开文件，请用户审阅。Markdown 会排好版，代码、JSON、YAML 等按行显示。会一直等，可能要几十分钟，用户送出批注就返回。\
+                一次交付几份文件时，把它们放进同一次请求。\
                 等待期间不要修改这些文件，不要重复请求，也不要猜测结果。\
-                结果是「需要修改」时，先重新读取文件，按批注改好（用户会看着修改过程），\
-                再次调用本工具请用户复审，\
-                带上 previous_session_id，并在 replies 里回应每条批注。
+                返回「新批注」时，处理完调用 reply_and_wait 回应并接着等，直到返回「审阅结束」。\
+                返回「需要修改」时，用户是攒到最后一起给的：重新读取文件，全部改好，\
+                再次调用本工具，带上 previous_session_id，并在 replies 里回应每条批注。
                 """,
                 "inputSchema": [
                     "type": "object",
@@ -277,21 +345,24 @@ public final class MCPServer: @unchecked Sendable {
                         ],
                         "note": string("一句话告诉用户重点看什么"),
                         "previous_session_id": string("上一轮的会话 ID"),
-                        "replies": [
-                            "type": "array",
-                            "description": "对上一轮每条批注的回应",
-                            "items": [
-                                "type": "object",
-                                "properties": [
-                                    "annotation_id": string("批注编号，例如 a1、b2"),
-                                    "status": ["type": "string", "enum": ["done", "partial", "declined", "question"]],
-                                    "message": string("一句话说明怎么改的，或者为什么没改"),
-                                ],
-                                "required": ["annotation_id", "status", "message"],
-                            ],
-                        ],
+                        "replies": replySchema("对上一轮每条批注的回应"),
                     ],
                     "required": ["paths"],
+                ],
+            ],
+            [
+                "name": "reply_and_wait",
+                "description": """
+                把回应显示在用户的批注下面，然后接着等下一条批注。可能几秒就返回，也可能要几十分钟。\
+                先按批注把文件改好，再调用。返回「审阅结束」之前，每次处理完都要再调用它，否则用户后面的批注没人收。
+                """,
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "session_id": string("会话 ID"),
+                        "replies": replySchema("对刚收到的每条批注各回一句，会原样显示给用户"),
+                    ],
+                    "required": ["session_id", "replies"],
                 ],
             ],
             [
