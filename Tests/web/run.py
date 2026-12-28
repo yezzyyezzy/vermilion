@@ -391,15 +391,23 @@ def test_edit():
     assert a["quote"] == "XY" and a["startLine"] == line_of(path, "XY"), a
     assert not app.errors, app.errors
 
-    # 用户打字时文件在别处被改：不覆盖，另存一份，再载入新内容
+    # 用户打字时文件在别处被改：改的不是一处，两边都留下
     app.drag("WORD"); app.type("MINE")
     theirs = read().replace("一、背景", "一、别人改的"); open(path, "w", newline="").write(theirs)
+    app.send({"poll": True})
+    app.until(lambda: "MINE" in read(), "合并"); app.pump(.3)
+    assert read() == theirs.replace("WORD", "MINE") and not app.errors, app.errors
+    assert app.js("const t = document.getElementById('doc').textContent; return t.includes('别人改的') && t.includes('MINE')")
+
+    # 改的是同一处：不覆盖，另存一份，再载入新内容
+    app.drag("MINE"); app.type("AGAIN")
+    theirs = read().replace("MINE", "THEIRS"); open(path, "w", newline="").write(theirs)
     app.send({"poll": True})
     app.until(lambda: app.errors, "冲突提示"); app.pump(.3)
     assert read() == theirs, "覆盖了别人的改动"
     kept = app.errors.pop().rsplit(" ", 1)[1]
-    assert "MINE" in open(kept).read() and not app.errors
-    assert app.js("return document.getElementById('doc').textContent.includes('别人改的')")
+    assert "AGAIN" in open(kept).read() and not app.errors
+    assert app.js("return document.getElementById('doc').textContent.includes('THEIRS')")
 
     app.drag("别人改的"); app.type("END"); app.commit()     # 直接点完成也不丢
     assert "一、END" in read()
