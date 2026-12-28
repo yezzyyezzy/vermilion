@@ -1,14 +1,15 @@
 # 朱批 Vermilion
 
-在 Mac 上批注 AI 写的 Markdown。
+在 Mac 上批注 AI 写的 Markdown、代码、JSON 和 YAML。
 
 Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作业一样划线、写意见，也可以直接改正文，点「完成」，它拿着你的批注接着改，你看着文字一处处变。改完再送审，直到你点「通过」。
 
-- **批注不写进文件。** Markdown 保持干净，批注存在你自己的 Mac 上。
+- **批注不写进文件。** 原文保持干净，批注存在你自己的 Mac 上。
 - **不联网，不用账号，不收集数据。** 文档里的网络图片也要你点了才加载。
 - **一次可以审几份文件。**
+- **代码、JSON、YAML 按行批。** 带行号和颜色，原样显示。写完代码不会自动弹出，跟 AI 说「给我审一下 config.json」就行。
 
-*Vermilion is a native macOS app for reviewing Markdown written by AI coding agents (Claude Code, AGY). Select text, leave comments or edit directly, and the agent revises while you watch. The interface is in Chinese only for now.*
+*Vermilion is a native macOS app for reviewing Markdown, code, JSON and YAML written by AI coding agents (Claude Code, AGY). Select text, leave comments or edit directly, and the agent revises while you watch. The interface is in Chinese only for now.*
 
 ## 安装
 
@@ -81,7 +82,7 @@ Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作
 - `Sources/vermilion`：命令行和 MCP 服务
 - `Sources/VermilionApp`：界面。不能用 `@State`：macOS 27 SDK 里它是宏，只装命令行开发工具时编译不了
 - `integrations`：两个工具的登记内容、许可和技能
-- `web-src`：编辑器（ProseMirror）、划线和批注卡片。`parse.js` 和 `serialize.js` 负责读写 Markdown，没改的行原样保留。改完运行 `npm ci && npm run build`，生成 `Resources/web` 里的两个 `.bundle.js`。`diagram-worker.js` 用 Mermaid 画流程图
+- `web-src`：编辑器（ProseMirror）、划线和批注卡片。`parse.js` 和 `serialize.js` 负责读写 Markdown，没改的行原样保留。`code.js` 管代码、JSON、YAML，`formats.js` 按文件名选用哪一种。改完运行 `npm ci && npm run build`，生成 `Resources/web` 里的两个 `.bundle.js`。`diagram-worker.js` 用 Mermaid 画流程图
 - `Sources/vermilion-harness`、`Tests/web`：在 Linux 上用真的 WebKit 跑整条流程，说明在 `Tests/web/run.py` 开头
 
 试用，不改任何配置：

@@ -260,7 +260,7 @@ public final class MCPServer: @unchecked Sendable {
             [
                 "name": "request_review",
                 "description": """
-                在朱批应用里打开 Markdown，请用户审阅。会一直等到用户给出结论，可能要几十分钟。\
+                在朱批应用里打开文件，请用户审阅。Markdown 会排好版，代码、JSON、YAML 等按行显示。会一直等到用户给出结论，可能要几十分钟。\
                 一次交付几份文件时，把它们放进同一次请求，用户会一起审完再答复。\
                 等待期间不要修改这些文件，不要重复请求，也不要猜测结果。\
                 结果是「需要修改」时，先重新读取文件，按批注改好（用户会看着修改过程），\
@@ -273,7 +273,7 @@ public final class MCPServer: @unchecked Sendable {
                         "paths": [
                             "type": "array", "minItems": 1, "maxItems": SessionRequest.maxFiles,
                             "items": ["type": "string"],
-                            "description": "Markdown 文件的绝对路径，按希望用户阅读的顺序排",
+                            "description": "文件的绝对路径，按希望用户阅读的顺序排",
                         ],
                         "note": string("一句话告诉用户重点看什么"),
                         "previous_session_id": string("上一轮的会话 ID"),
@@ -300,7 +300,7 @@ public final class MCPServer: @unchecked Sendable {
                     + "session_id 和 path 写一个就行。",
                 "inputSchema": [
                     "type": "object",
-                    "properties": ["session_id": string("会话 ID"), "path": string("Markdown 文件的绝对路径")],
+                    "properties": ["session_id": string("会话 ID"), "path": string("文件的绝对路径")],
                 ],
             ],
         ]

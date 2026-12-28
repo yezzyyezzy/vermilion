@@ -205,3 +205,20 @@ body:not([data-mode=review]) #tools [data-kind], body:not([data-mode=review]) #t
 .narrow .card.active, .narrow #composer { display: block; width: 300px; z-index: 3; }
 .narrow #margin .pin { display: block; position: absolute; width: 14px; height: 14px; border-radius: 50% 50% 50% 3px; background: var(--muted); }
 .narrow #margin .pin:hover { background: var(--text); }
+
+/* 代码、JSON、YAML：按行显示，左侧行号，太长的行折下来 */
+[data-format=code] #doc { flex-basis: 860px; }
+[data-format=code][data-width=wide] #doc { flex-basis: 1100px; }
+[data-format=code][data-width=fit] #doc { flex: 1 1 0; }
+[data-format=code] .ProseMirror { --gutter: calc(var(--digits) * 1ch + 26px); counter-reset: line; font: 13px/20px var(--mono); tab-size: 4; }
+.line { position: relative; padding-left: var(--gutter); overflow-wrap: anywhere; counter-increment: line; }
+.line::before { content: counter(line); position: absolute; left: 0; width: calc(var(--digits) * 1ch); text-align: right; color: var(--muted); cursor: default; }
+.line.changed::after { left: calc(var(--digits) * 1ch + 10px); top: 0; bottom: 0; border-radius: 0; }
+.line.whole { background: var(--added); }
+[data-format=code] .gone { margin: 0; }
+[data-format=code] #tools :is([data-menu], [data-mark], i) { display: none; }
+[data-format=code]:not([data-mode=review]) #tools { display: none; }
+[data-format=code] .hljs-attr { color: var(--link); }
+.hljs-bullet, .hljs-symbol, .hljs-selector-class, .hljs-selector-id { color: var(--c2); }
+.hljs-name, .hljs-selector-tag, .hljs-addition { color: var(--c1); }
+.hljs-variable, .hljs-template-variable, .hljs-attribute, .hljs-deletion { color: var(--c3); }

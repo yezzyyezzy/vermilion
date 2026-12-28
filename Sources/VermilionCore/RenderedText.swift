@@ -64,7 +64,13 @@ public struct RenderedText: Sendable {
     }
 
     func lines(for range: Range<Int>) -> ClosedRange<Int>? {
-        let touched = blocks.filter { $0.start < range.upperBound && $0.end > range.lowerBound }
+        // 按行看的文件每行一块，有几万块，所以先折半找到第一块。
+        var from = 0, to = blocks.count
+        while from < to {
+            let middle = (from + to) / 2
+            if blocks[middle].end <= range.lowerBound { from = middle + 1 } else { to = middle }
+        }
+        let touched = blocks[from...].prefix { $0.start < range.upperBound }.filter { $0.end > range.lowerBound }
         guard !touched.isEmpty else { return nil }
         var low = Int.max, high = 0
         for block in touched {

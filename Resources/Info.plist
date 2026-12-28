@@ -30,6 +30,13 @@
       <key>LSHandlerRank</key><string>Alternate</string>
       <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>代码和数据</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.source-code</string><string>public.json</string><string>public.yaml</string></array>
+    </dict>
   </array>
   <key>UTImportedTypeDeclarations</key>
   <array>

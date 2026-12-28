@@ -1,4 +1,3 @@
-import hljs from "highlight.js/lib/common";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from "prosemirror-inputrules";
@@ -8,7 +7,9 @@ import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirr
 import { EditorState, Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import { clipboardSerializer, plainText, restoreParagraph, tidy } from "./clipboard.js";
+import { codeKeys, codePlugins, codeSchema } from "./code.js";
 import { draw, drawnDiagram, isDark, isDiagram, onThemeChange } from "./diagram.js";
+import { highlight, languageName } from "./highlight.js";
 import { CJK, parse } from "./parse.js";
 import { schema } from "./schema.js";
 
@@ -89,18 +90,7 @@ function spansFor(node) {
   const spans = [];
   if (node.type === nodes.code_block) {
     const lang = node.attrs.info.split(/\s+/)[0];
-    if (lang && hljs.getLanguage(lang) && node.content.size < 50000) {
-      const root = new DOMParser().parseFromString(hljs.highlight(node.textContent, { language: lang, ignoreIllegals: true }).value, "text/html").body;
-      let at = 0;
-      (function walk(el) {
-        for (const child of el.childNodes) {
-          if (child.nodeType === 3) { at += child.data.length; continue; }
-          const from = at;
-          walk(child);
-          spans.push({ from, to: at, class: child.className });
-        }
-      })(root);
-    }
+    if (node.content.size < 50000) spans.push(...highlight(node.textContent, lang));
   } else {
     node.forEach((child, offset) => {
       if (child.isText && marks.em.isInSet(child.marks) && CJK.test(child.text)) spans.push({ from: offset, to: offset + child.nodeSize, class: "cjk" });
@@ -136,7 +126,7 @@ const stylePlugin = () => new Plugin({
 function decorate(node, pos) {
   const list = spansFor(node).map((s) => Decoration.inline(pos + 1 + s.from, pos + 1 + s.to, { class: s.class }));
   const lang = node.type === nodes.code_block && node.attrs.info.split(/\s+/)[0];
-  if (lang) list.push(Decoration.node(pos, pos + node.nodeSize, { "data-lang": hljs.getLanguage(lang)?.name ?? lang }));
+  if (lang) list.push(Decoration.node(pos, pos + node.nodeSize, { "data-lang": languageName(lang) ?? lang }));
   return list;
 }
 function style(doc) {
@@ -304,8 +294,8 @@ const lineBreak = chainCommands(exitCode, (state, dispatch) => {
   return true;
 });
 
+const historyKeys = { "Mod-z": undo, "Mod-Shift-z": redo, "Mod-y": redo };
 const keys = {
-  "Mod-z": undo, "Mod-Shift-z": redo, "Mod-y": redo,
   "Mod-b": toggleMark(marks.strong), "Mod-i": toggleMark(marks.em), "Mod-e": toggleMark(marks.code),
   "Mod-Shift-x": toggleMark(marks.strike), "Mod-Shift-s": toggleMark(marks.strike),
   "Mod-Alt-0": setBlock("paragraph"),
@@ -431,14 +421,8 @@ function blockCommand(name) {
   };
 }
 
-export function createEditor(place, { onTransaction, onOpenLink, ...images }) {
-  const plugins = () => [annotationPlugin(), changesPlugin(), stylePlugin(), diagramPlugin(), tableGuard, rules, history(), keymap(keys), keymap(baseKeymap)];
-  let editable = false;
-  const view = new EditorView(place, {
-    state: EditorState.create({ schema, plugins: plugins() }),
-    editable: () => editable,
-    attributes: { spellcheck: "false", autocorrect: "off", "aria-label": "正文" },
-    nodeViews: { code_block: diagramView(images.onLayout), image: imageView(images), list_item: listItemView, front_matter: frontMatterView },
+const markdownClipboard = new Plugin({
+  props: {
     transformCopied: tidy,
     clipboardSerializer,
     clipboardTextSerializer: plainText,
@@ -447,6 +431,18 @@ export function createEditor(place, { onTransaction, onOpenLink, ...images }) {
       const { doc } = parse(text, { frontMatter: false });
       return new Slice(doc.content, 1, 1);
     },
+  },
+});
+
+export function createEditor(place, { onTransaction, onOpenLink, ...images }) {
+  const plugins = (kind) => [annotationPlugin(), changesPlugin(), ...(kind === codeSchema ? [...codePlugins(), keymap(codeKeys)]
+    : [stylePlugin(), diagramPlugin(), markdownClipboard, tableGuard, rules, keymap(keys)]), history(), keymap(historyKeys), keymap(baseKeymap)];
+  let editable = false;
+  const view = new EditorView(place, {
+    state: EditorState.create({ schema, plugins: plugins(schema) }),
+    editable: () => editable,
+    attributes: { spellcheck: "false", autocorrect: "off", "aria-label": "正文" },
+    nodeViews: { code_block: diagramView(images.onLayout), image: imageView(images), list_item: listItemView, front_matter: frontMatterView },
     handleDOMEvents: { dragstart: (_v, e) => { e.preventDefault(); return true; } },
     handleClick(_view, _pos, event) {
       const link = event.target.closest?.("a[data-href]");
@@ -463,7 +459,7 @@ export function createEditor(place, { onTransaction, onOpenLink, ...images }) {
     view,
     load(doc, canEdit) {
       editable = canEdit;
-      view.updateState(EditorState.create({ doc, plugins: plugins() }));
+      view.updateState(EditorState.create({ doc, plugins: plugins(doc.type.schema) }));
     },
     showChanges(blocks, difference, fresh) {
       const { tr, doc } = view.state;

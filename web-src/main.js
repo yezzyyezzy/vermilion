@@ -1,7 +1,6 @@
 import { compare } from "./diff.js";
 import { annotations, createEditor } from "./editor.js";
-import { parse } from "./parse.js";
-import { index, serialize } from "./serialize.js";
+import { formatFor } from "./formats.js";
 import { TextMap } from "./text.js";
 
 const $ = (id) => document.getElementById(id);
@@ -11,6 +10,7 @@ let outbox = null;       // commit() 期间，消息先攒着，一起返回给 
 const post = (message) => (outbox ? outbox.push(message) : window.webkit.messageHandlers.vermilion.postMessage(JSON.stringify(message)));
 
 let map;                 // TextMap，和当前正文对应
+let format;              // 这份文件怎么读写，见 formats.js
 let origin;              // 源码的行，以及每一块在哪几行
 let generation = 0, version = 0, docId = null, mode = "read";
 const canComment = () => mode === "review", canEdit = () => mode === "review" || mode === "edit";
@@ -110,8 +110,8 @@ function flush() {
   if (!dirty) return;
   dirty = false;
   const before = origin.lines.join("\n");
-  const result = serialize(view.state.doc, origin);
-  origin = index(view.state.doc, result);
+  const result = format.serialize(view.state.doc, origin);
+  origin = format.index(view.state.doc, result);
   if (result.text === before) return;
   version += 1;
   const positions = Object.fromEntries(items.filter((i) => !i.orphaned).map((i) => [i.id, [i.start, i.end]]));
@@ -456,7 +456,7 @@ document.addEventListener("mousedown", (e) => {
   pressing = true;
   tools.hidden = true;
   settle();
-  if (canEdit() && !e.shiftKey && e.target.closest("#doc p, #doc h1, #doc h2, #doc h3, #doc h4, #doc h5, #doc h6, #doc td, #doc th, #doc pre")) editor.focusAt(e);
+  if (canEdit() && !e.shiftKey && e.target.closest("#doc p, #doc h1, #doc h2, #doc h3, #doc h4, #doc h5, #doc h6, #doc td, #doc th, #doc pre, #doc .line")) editor.focusAt(e);
 }, true);
 document.addEventListener("mouseup", (e) => {
   if (!pressing) return;
@@ -640,11 +640,13 @@ window.vermilion = {
     const spot = same ? reading() : null, shown = map;
     if (docId && !same) places.set(docId, window.scrollY);
     ({ docId, generation, mode } = next);
+    format = formatFor(docId);
     document.body.dataset.mode = mode;
+    document.body.dataset.format = format.name;
     version = 0;
     tools.hidden = plus.hidden = true;
-    const parsed = parse(next.markdown);
-    origin = index(parsed.doc, parsed);
+    const parsed = format.parse(next.markdown);
+    origin = format.index(parsed.doc, parsed);
     items = same && mode !== "read" ? items.map((i) => ({ ...i, orphaned: true, near: null })) : [];   // 新位置由 Swift 端算好后送回来
     earlier = [];
     if (!same) activeId = null;
@@ -656,7 +658,7 @@ window.vermilion = {
     const latest = same ? compare(shown, map) : null, fresh = latest?.changed.map((c) => c.index) ?? [];
     past = null;
     if (typeof next.baseline === "string") {
-      const before = new TextMap(parse(next.baseline).doc), difference = compare(before, map);
+      const before = new TextMap(format.parse(next.baseline).doc), difference = compare(before, map);
       past = { map: before, to: map, difference };
       editor.showChanges(map.blocks, difference, new Set(fresh));
     }
