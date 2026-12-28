@@ -187,9 +187,9 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--link); outl
 #outline .l2 span { padding-left: 12px; }
 #outline .l3 span { padding-left: 24px; }
 
-/* 上一轮之后改过的地方：段落左侧一道绿线，新加的字浅绿底，删掉的地方留个记号 */
+/* 上一轮之后改过的地方：正文最左边一道绿线（列表里在圆点和编号前面），新加的字浅绿底，删掉的地方留个记号 */
 .changed { position: relative; }
-.changed::after { content: ""; position: absolute; left: -12px; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--c1); }
+.changed::after { content: ""; position: absolute; left: calc(-12px - var(--indent, 0px)); top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--c1); }
 td.changed::after, th.changed::after, pre.changed::after { left: 0; }
 .added, td.whole, th.whole { background: var(--added); }
 .cut-here { display: inline-block; width: 0; height: 1em; margin: 0 1px; border-left: 2px dotted var(--c1); vertical-align: text-bottom; }

@@ -596,7 +596,7 @@ document.addEventListener("mousemove", (e) => {
   plusBlock = block;
   plus.hidden = false;
   plus.style.top = `${window.scrollY + view.coordsAtPos(block.pos, 1).top - 2}px`;
-  plus.style.left = `${article.getBoundingClientRect().left - 30}px`;
+  plus.style.left = `${article.getBoundingClientRect().left - 36}px`;
 });
 plus.addEventListener("click", () => {
   if (plusBlock && map.blocks.includes(plusBlock)) openComposer({ start: plusBlock.start, end: plusBlock.end });

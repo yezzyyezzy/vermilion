@@ -64,13 +64,21 @@ function removedMark(className, text) {
   };
 }
 
+/** 列表和引用各缩进多少像素，和 theme.css 里的一致。改动的竖线要退回这么多，才和正文左边对齐。 */
+const INDENT = { list_item: 29, blockquote: 19 };
+function indentAt(at) {
+  let sum = 0;
+  for (let d = at.depth; d > 0; d--) sum += INDENT[at.node(d).type.name] ?? 0;
+  return sum;
+}
+
 /** changed、gone 来自 compare()；fresh 是刚刚改的块的序号。 */
 function changeSet(doc, blocks, { changed, gone }, fresh) {
   const list = [];
   for (const { index, added, removed } of changed) {
     const { pos, node } = blocks[index];
     const name = `changed${added ? "" : " whole"}${fresh.has(index) ? " fresh" : ""}`;
-    list.push(Decoration.node(pos - 1, pos - 1 + node.nodeSize, { class: name }));
+    list.push(Decoration.node(pos - 1, pos - 1 + node.nodeSize, { class: name, style: `--indent: ${indentAt(doc.resolve(pos - 1))}px` }));
     for (const [from, to] of added ?? []) list.push(Decoration.inline(pos + from, pos + to, { class: "added" }));
     for (const { at, text } of removed ?? []) if (text.trim()) list.push(Decoration.widget(pos + at, removedMark("cut-here", text), { side: -1, key: `${at}${text}` }));
   }
