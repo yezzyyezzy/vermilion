@@ -13,6 +13,10 @@ enum Palette {
     static let text = Color(nsColor: dynamic(0x211F1E, 0xECEAE6))
     static let muted = Color(nsColor: dynamic(0x6E6E6D, 0xA3A09A))
     static let line = Color(nsColor: dynamic(0xE4E4E3, 0x3A3937))
+    /// 左侧会话标题条的底色。
+    static let band = Color(nsColor: dynamic(0xEAE9E7, 0x33312F))
+    /// 左侧选中那行的边框。深色下底色差得少，主要靠它认。
+    static let selectedLine = Color(nsColor: dynamic(0xDAD9D7, 0x5F5C58))
     static let mark = Color(nsColor: dynamic(0xB8321F, 0xF07A62))
     static let changed = Color(nsColor: dynamic(0x1F754F, 0x6CC79B))
     static let onMark = Color(nsColor: dynamic(0xFFFFFF, 0x141716))
@@ -329,29 +333,17 @@ struct Sidebar: View {
                 Rule()
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(sections) { section in
-                        if section.id != sections.first?.id { Rule().padding(.top, 8) }
-                        GroupTitle(title: section.group.title, detail: section.group.detail)
-                        rows(section.entries)
-                        if section.passedCount > 0 {
-                            FoldButton(title: "已通过 \(section.passedCount) 份", isOpen: list.isOpen(section.id)) {
-                                model.togglePassed(in: section.id)
-                            }
-                            rows(section.passed)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(sections) { SectionView(model: model, section: $0) }
                     if list.passedGroupCount > 0 {
-                        if !sections.isEmpty { Rule().padding(.top, 8).padding(.bottom, 4) }
                         FoldButton(title: "已通过的会话 \(list.passedGroupCount) 个", isOpen: list.isPassedOpen) { model.togglePassed() }
                             .help("最近 24 小时里全部通过的会话")
-                        ForEach(list.passedSections) { section in
-                            GroupTitle(title: section.group.title, detail: section.group.detail)
-                            rows(section.entries)
-                        }
+                            .padding(.horizontal, SectionHeader.inset - 8)   // 按钮自带 8 点，箭头和标题条的对齐
+                            .padding(.vertical, 6)
+                        if !list.passedSections.isEmpty { Rule() }
+                        ForEach(list.passedSections) { SectionView(model: model, section: $0) }
                     }
                 }
-                .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if list.hiddenWaitingCount > 0 {
@@ -367,6 +359,38 @@ struct Sidebar: View {
             }
         }
         .background(Palette.window)
+    }
+}
+
+/// 一个会话：横贯整栏的标题条，下面缩进列出它的文件。
+struct SectionView: View {
+    @ObservedObject var model: AppModel
+    let section: QueueList.Section
+
+    var body: some View {
+        let list = model.list, isOpen = !list.isFolded(section.id)
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(group: section.group, isOpen: isOpen,
+                          reading: section.group.entries.first { $0.id == model.currentID }?.name) {
+                model.toggleFold(section.id)
+            }
+            Rule()
+            if isOpen {
+                VStack(alignment: .leading, spacing: 2) {
+                    rows(section.entries)
+                    if section.passedCount > 0 {
+                        FoldButton(title: "已通过 \(section.passedCount) 份", isOpen: list.isOpen(section.id)) {
+                            model.togglePassed(in: section.id)
+                        }
+                        rows(section.passed)
+                    }
+                }
+                .padding(.leading, SectionHeader.indent - 8)   // 行里自带 8 点，文件名和标题对齐
+                .padding(.trailing, 8)
+                .padding(.vertical, 6)
+                Rule()
+            }
+        }
     }
 
     private func rows(_ entries: [QueueEntry]) -> some View {
@@ -428,21 +452,49 @@ struct FoldButton: View {
     }
 }
 
-/// 一个会话的标题，和它来自哪个工具、哪个项目。
-struct GroupTitle: View {
-    let title: String
-    let detail: String
+/// 会话的标题条，整条都能点，收起或展开下面的文件。
+struct SectionHeader: View {
+    static let inset: CGFloat = 10
+    /// 标题文字离左边多远：边距、箭头和间隔。
+    static let indent = inset + 10 + 6
+
+    let group: QueueGroup
+    let isOpen: Bool
+    /// 正开着的文件在这个会话里时，是它的名字。
+    let reading: String?
+    let action: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
-            Text(detail).font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+        // 收起以后，也看得出正开着的文件在哪个会话里。
+        let hidden = isOpen ? nil : reading
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.muted).frame(width: 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(group.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
+                    Text(hidden.map { "正在看 \($0)" } ?? group.detail).font(.system(size: 11))
+                        .foregroundStyle(hidden == nil ? Palette.muted : Palette.text).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+                if group.waitingCount > 0 {
+                    Text("\(group.waitingCount)").font(.system(size: 11, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(Palette.text)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Capsule().fill(Palette.paper))
+                }
+            }
+            .padding(.horizontal, SectionHeader.inset)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.band)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .help("\(title)\n\(detail)")
-        .accessibilityElement(children: .combine)
+        .buttonStyle(.plain)
+        .help("\(group.title)\n\(group.detail)" + (group.waitingCount > 0 ? "\n\(group.waitingCount) 份等你批" : ""))
+        .accessibilityLabel("\(group.title)，\(hidden.map { "正在看 \($0)" } ?? group.detail)"
+            + (group.waitingCount > 0 ? "，\(group.waitingCount) 份等你批" : ""))
+        .accessibilityValue(isOpen ? "已展开" : "已收起")
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -463,7 +515,13 @@ struct SidebarRow: View {
             .padding(.vertical, 4)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 4).fill(isSelected ? Palette.line : Color.clear))
+            .background {
+                // 用正文的底色，和标题条的灰区分开，也看得出右边开着的就是它。
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 5).fill(Palette.paper)
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Palette.selectedLine))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -7,7 +7,7 @@ public struct QueueEntry: Identifiable, Equatable, Sendable {
     public let name: String
     public let detail: String
     public let isChanged: Bool
-    /// 等用户批。这样的永远不收起。
+    /// 等用户批。这样的不会自动收起。
     public let isWaiting: Bool
     public let isPassed: Bool
     /// 整次审阅都已通过，留在左侧只为了找得回来。
@@ -57,6 +57,8 @@ public struct QueueList: Equatable, Sendable {
     public private(set) var filter: String?
     public var currentID: String?
     private var opened: Set<String> = []
+    /// 用户自己收起的会话。
+    private var folded: Set<String> = []
     private static let passedKey = "passed"
 
     public init() {}
@@ -98,18 +100,30 @@ public struct QueueList: Equatable, Sendable {
     }
 
     public mutating func update(_ groups: [QueueGroup]) {
+        // 收起的会话里又有文件要批，自动展开，免得漏看。
+        let known = Set(entries.filter(\.isWaiting).map(\.id))
+        for group in groups where group.entries.contains(where: { $0.isWaiting && !known.contains($0.id) }) {
+            folded.remove(group.id)
+        }
         self.groups = groups
         // 这个会话批完了，或者只剩这一个，就回到全部，免得别的会话被漏看。
         if active.count < 2 || !active.contains(where: { $0.id == filter }) { filter = nil }
     }
 
-    public mutating func show(only id: String?) { filter = active.contains { $0.id == id } ? id : nil }
+    public mutating func show(only id: String?) {
+        filter = active.contains { $0.id == id } ? id : nil
+        if let filter { folded.remove(filter) }
+    }
 
     /// 新送来的、刚打开的要看得见：不在筛选的会话里，就回到全部。
     public mutating func reveal(session: String) {
         if !groups.contains(where: { $0.id == filter && $0.entries.contains { $0.session == session } }) { filter = nil }
     }
 
+    public func isFolded(_ group: String) -> Bool { folded.contains(group) }
+    public mutating func toggleFold(_ group: String) {
+        if folded.remove(group) == nil { folded.insert(group) }
+    }
     public func isOpen(_ group: String) -> Bool { opened.contains("group " + group) }
     public var isPassedOpen: Bool { opened.contains(QueueList.passedKey) }
     public mutating func toggle(_ group: String) { flip("group " + group) }

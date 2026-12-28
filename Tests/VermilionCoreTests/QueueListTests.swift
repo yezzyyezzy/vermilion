@@ -63,6 +63,34 @@ struct QueueListTests {
         #expect(names(list.sections) == [["乙", "d.md", "|"], ["甲", "b.md", "|"]])
     }
 
+    /// 用户收起的会话，只有又来了要批的文件才自己展开。
+    @Test func foldsSections() throws {
+        let queue = ReviewQueue(store: box.store)
+        let one = queue.review(try send("甲", ["a.md", "b.md"]))
+        _ = try send("乙", ["c.md"], minutes: 1)
+        var list = QueueList()
+        func refresh() { list.update(queue.groups(current: one, now: start.addingTimeInterval(600))) }
+        refresh()
+        let first = list.groups[0].id, second = list.groups[1].id
+        list.toggleFold(first)
+        list.toggleFold(second)
+        #expect(list.isFolded(first) && list.isFolded(second))
+        // 定时刷新、批完一份，都保持收起。
+        refresh()
+        try one.approve(0, now: start)
+        refresh()
+        #expect(list.isFolded(first) && list.groups[0].waitingCount == 1)
+        // 同一个会话新送来一份，只展开它。
+        _ = try send("甲", ["d.md"], minutes: 2)
+        refresh()
+        #expect(!list.isFolded(first) && list.isFolded(second))
+        // 只看收起的那个会话，要看得见里面的文件。
+        list.show(only: second)
+        #expect(list.filter == second && !list.isFolded(second))
+        list.toggleFold(second)
+        #expect(list.isFolded(second))
+    }
+
     /// 只有「通过」留下来，要求修改和放弃的照旧。
     @Test func onlyApprovedStays() throws {
         let queue = ReviewQueue(store: box.store)

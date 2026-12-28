@@ -272,6 +272,7 @@ final class AppModel: ObservableObject {
     }
 
     func show(only group: String?) { list.show(only: group) }
+    func toggleFold(_ group: String) { list.toggleFold(group) }
     func togglePassed(in group: String) { list.toggle(group) }
     func togglePassed() { list.togglePassed() }
 
