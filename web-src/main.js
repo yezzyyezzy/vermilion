@@ -626,8 +626,11 @@ function markOutline() {
     const mid = (low + high) >> 1;
     if (view.coordsAtPos(headings[mid].pos, 1).top < innerHeight / 3) low = mid + 1; else high = mid;
   }
-  outline.querySelector(".here")?.classList.remove("here");
-  outline.children[Math.max(0, low - 1)]?.classList.add("here");
+  // 还在同一节就不碰，免得滚动时每一帧都重排目录。
+  const now = outline.children[Math.max(0, low - 1)], before = outline.querySelector(".here");
+  if (now === before) return;
+  before?.classList.remove("here");
+  now?.classList.add("here");
 }
 let scrolling = false;
 window.addEventListener("scroll", () => {

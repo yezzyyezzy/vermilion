@@ -8,6 +8,7 @@ import { EditorState, Plugin, PluginKey, TextSelection } from "prosemirror-state
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import { clipboardSerializer, plainText, restoreParagraph, tidy } from "./clipboard.js";
 import { codeKeys, codePlugins, codeSchema } from "./code.js";
+import { decorationSet } from "./decorate.js";
 import { draw, drawnDiagram, isDark, isDiagram, onThemeChange } from "./diagram.js";
 import { highlight, languageName } from "./highlight.js";
 import { CJK, parse } from "./parse.js";
@@ -36,7 +37,7 @@ const annotationPlugin = () => new Plugin({
   props: {
     decorations(state) {
       const { list, active, hidden } = annotations.getState(state);
-      return DecorationSet.create(state.doc, list.filter((a) => a.from < a.to && (!hidden || a.id === "pending")).map((a) =>
+      return decorationSet(state.doc, list.filter((a) => a.from < a.to && (!hidden || a.id === "pending")).map((a) =>
         Decoration.inline(a.from, a.to, { class: `mark ${a.kind}${a.id === active || a.id === "pending" ? " active" : ""}` })));
     },
   },
@@ -87,7 +88,7 @@ function changeSet(doc, blocks, { changed, gone }, fresh) {
     const at = before < blocks.length ? doc.resolve(blocks[before].pos).before(1) : doc.content.size;
     list.push(Decoration.widget(at, removedMark("gone", text), { side: -1, key: `${at}${text}` }));
   }
-  return DecorationSet.create(doc, list);
+  return decorationSet(doc, list);
 }
 
 // ---- 对方正在处理的段落：先锁住，免得两边改到一处 ----
@@ -111,13 +112,22 @@ const lockPlugin = (onLocked) => new Plugin({
 
 // ---- 装饰：代码上色、中文着重号 ----
 
-const cache = new WeakMap();
+const cache = new WeakMap(), colored = new Map();
+/** 重新排版后节点都是新的，代码大多没变，按内容记着就不用重新上色。 */
+function colorsFor(text, lang) {
+  const key = `${lang}\n${text}`;
+  if (!colored.has(key)) {
+    if (colored.size >= 3000) colored.clear();
+    colored.set(key, highlight(text, lang));
+  }
+  return colored.get(key);
+}
 function spansFor(node) {
   if (cache.has(node)) return cache.get(node);
   const spans = [];
   if (node.type === nodes.code_block) {
     const lang = node.attrs.info.split(/\s+/)[0];
-    if (node.content.size < 50000) spans.push(...highlight(node.textContent, lang));
+    if (lang && node.content.size < 50000) spans.push(...colorsFor(node.textContent, lang));
   } else {
     node.forEach((child, offset) => {
       if (child.isText && marks.em.isInSet(child.marks) && CJK.test(child.text)) spans.push({ from: offset, to: offset + child.nodeSize, class: "cjk" });
@@ -159,7 +169,7 @@ function decorate(node, pos) {
 function style(doc) {
   const all = [];
   doc.descendants((node, pos) => { if (!node.isTextblock) return true; all.push(...decorate(node, pos)); return false; });
-  return DecorationSet.create(doc, all);
+  return decorationSet(doc, all);
 }
 
 // ---- 流程图：平时只看图，光标进到源码里时显示源码 ----
@@ -179,7 +189,7 @@ const diagramPlugin = () => new Plugin({
         if (name) list.push(Decoration.node(pos, pos + node.nodeSize, { class: name }));
         return false;
       });
-      return DecorationSet.create(tr.doc, list);
+      return decorationSet(tr.doc, list);
     },
   },
   props: { decorations(state) { return this.getState(state); } },
@@ -496,7 +506,7 @@ export function createEditor(place, { onTransaction, onOpenLink, onLocked, ...im
     /** 锁住这几块，之前锁的放开。 */
     lock(blocks) {
       const { tr, doc } = view.state;
-      const set = DecorationSet.create(doc, blocks.map(({ pos, node }) => Decoration.node(pos - 1, pos - 1 + node.nodeSize, { class: "locked" })));
+      const set = decorationSet(doc, blocks.map(({ pos, node }) => Decoration.node(pos - 1, pos - 1 + node.nodeSize, { class: "locked" })));
       view.dispatch(tr.setMeta(locks, set).setMeta("addToHistory", false));
     },
     select(anchor, head) {

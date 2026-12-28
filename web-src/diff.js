@@ -2,7 +2,8 @@
 
 const key = ({ node }) => `${node.type.name}|${node.attrs.level ?? ""}|${node.attrs.info ?? ""}|${node.content.toString()}`;
 const words = (text) => text.match(/\p{Script=Han}|[\p{L}\p{N}_]+|\s+|[^]/gu) ?? [];
-const LIMIT = 4e6;   // 逐格比较的上限，再大就只按有没有出现过来判断
+const LIMIT = 4e6;   // 逐格比较的上限，再大就按改动的多少来找
+const FAR = 1500;    // 改动超过这么多处，就只按有没有出现过来判断
 
 /** 返回 match：b 的每一项对应 a 的第几项，没有就是 -1。顺序一致。 */
 function align(a, b) {
@@ -16,6 +17,7 @@ function align(a, b) {
   const n = a.length - head - tail, m = b.length - head - tail;
   if (!n || !m) return match;
   if (n * m > LIMIT) {
+    if (shortest(a.slice(head, head + n), b.slice(head, head + m), (i, j) => { match[head + j] = head + i; })) return settle(a, b, match);
     const at = new Map();
     for (let i = n - 1; i >= 0; i--) at.set(a[head + i], head + i);
     let last = head - 1;
@@ -36,6 +38,49 @@ function align(a, b) {
     if (a[head + i] === b[head + j]) match[head + j++] = head + i++;
     else if (best[(i + 1) * width + j] >= best[i * width + j + 1]) i++;
     else j++;
+  }
+  return match;
+}
+
+/**
+ * Myers 比较：耗时只和改了多少有关，长文档里改几处也很快，重复的内容不会配错。
+ * 每找到一对相同的就调用 pair。改动太多时返回 false。
+ */
+function shortest(a, b, pair) {
+  const ids = new Map(), number = (x) => ids.get(x) ?? (ids.set(x, ids.size), ids.size - 1);
+  const p = Int32Array.from(a, number), q = Int32Array.from(b, number), n = p.length, m = q.length;
+  const reach = new Int32Array(2 * FAR + 3), at = FAR + 1, steps = [];
+  for (let d = 0; d <= FAR; d++) {
+    steps.push(reach.slice(at - d - 1, at + d + 2));   // 走这一步之前，各条斜线到了哪里
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && reach[at + k - 1] < reach[at + k + 1]) ? reach[at + k + 1] : reach[at + k - 1] + 1;
+      while (x < n && x - k < m && p[x] === q[x - k]) x++;
+      reach[at + k] = x;
+      if (k !== n - m || x < n) continue;
+      for (let i = n, j = m; d >= 0; d--) {
+        const before = steps[d], far = (l) => before[l + d + 1], l = i - j;
+        const from = l === -d || (l !== d && far(l - 1) < far(l + 1)) ? l + 1 : l - 1;
+        const x0 = d ? far(from) : 0, y0 = d ? x0 - from : 0;
+        while (i > x0 && j > y0) pair(--i, --j);
+        [i, j] = [x0, y0];
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 相同的几块挨着时，删掉哪一块都说得通。挑贴着新内容的那一块，两边就能配成「改了」，不是「加一块、删一块」。 */
+function settle(a, b, match) {
+  for (let j = 0; j + 1 < b.length; j++) {
+    const first = match[j + 1];
+    if (match[j] >= 0 || first < 0 || (j ? match[j - 1] : -1) !== first - 1) continue;   // 新加的，而且旧的那边没有空出来
+    let end = j + 1;
+    while (match[end] === first + end - j - 1 && b[end] === a[match[end] + 1] && match[end + 1] === match[end] + 1) end++;
+    const spare = match[end] + 1;
+    let next = end + 1;
+    while (match[next] < 0) next++;
+    if (spare < a.length && b[end] === a[spare] && match[next] !== spare) for (let i = j + 1; i <= end; i++) match[i]++;
   }
   return match;
 }

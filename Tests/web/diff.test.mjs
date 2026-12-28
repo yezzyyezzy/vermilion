@@ -40,3 +40,13 @@ test("一万段也很快", () => {
   assert.equal(compare(a, b).changed.length, 3334);
   assert(Date.now() - began < 1000);
 });
+test("很长的文档改相隔很远的两处，中间重复的内容不会标成改过", () => {
+  const rows = Array.from({ length: 5000 }, (_, i) => (i % 3 ? "一样的一段" : `第 ${i} 段`));
+  const before = rows.join("\n\n"), edited = [...rows];
+  edited[1] = "改了一处"; edited[4998] = "又改一处"; edited.splice(2500, 1); edited.splice(4000, 0, "新加的");
+  const { match, changed, gone } = run(before, edited.join("\n\n"));
+  assert.equal(changed.length, 3);
+  assert.equal(gone.length, 1);
+  let last = -1;
+  match.forEach((i, j) => { if (i >= 0) { assert.ok(i > last); assert.equal(rows[i], edited[j]); last = i; } });
+});
