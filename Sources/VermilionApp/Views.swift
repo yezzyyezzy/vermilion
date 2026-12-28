@@ -60,7 +60,10 @@ struct RootView: View {
         }
         .background(Palette.paper)
         .frame(minWidth: 640, minHeight: 420)
-        .sheet(isPresented: $model.isFinishing) { FinishSheet(model: model) }
+        .sheet(isPresented: $model.isFinishing) {
+            if model.isLive { ApproveSheet(model: model) } else { FinishSheet(model: model) }
+        }
+        .background(OverallHost(model: model))
     }
 }
 
@@ -93,7 +96,9 @@ struct TopBar: View {
                     .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Palette.muted)
                     .help("正文现在锁着，免得和对方互相覆盖。点这里解锁")
             }
-            if model.canFinish {
+            if model.isLive {
+                LiveControls(model: model)
+            } else if model.canFinish {
                 Button { model.beginFinish() } label: {
                     Text(model.annotationCount > 0 ? "完成 \(model.annotationCount)" : "通过")
                 }
@@ -104,6 +109,122 @@ struct TopBar: View {
         .padding(.horizontal, 14)
         .frame(height: 44)
         .background(Palette.paper)
+    }
+}
+
+/// 实时审阅时顶栏右边的几个按钮。
+struct LiveControls: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if model.isApproved {
+                Text("这份已通过").font(.system(size: 13)).foregroundStyle(Palette.changed)
+                quiet("撤回通过", help: "接着批注这份文件") { model.reopen() }
+            } else {
+                Menu {
+                    Picker("批注怎么送", selection: Binding(get: { model.sendsImmediately }, set: { model.setSendsImmediately($0) })) {
+                        Text("写完就送").tag(true)
+                        Text("攒着一起送").tag(false)
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Text(model.sendsImmediately ? "写完就送" : "攒着一起送").font(.system(size: 13))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("批注写完马上送给对方，还是攒几条再一起送")
+                quiet("整篇意见", help: "不针对哪一段，对整篇说一句") { model.beginOverall() }
+                if model.heldCount > 0 {
+                    Button("送出 \(model.heldCount) 条") { model.sendHeld() }
+                        .help("只送当前这份文件的批注（⌘⌥↩）")
+                }
+                Button { model.beginFinish() } label: { Text(model.othersLeft.isEmpty ? "通过" : "通过这份") }
+                    .buttonStyle(MarkButtonStyle())
+                    .help(model.othersLeft.isEmpty ? "通过，结束审阅（⌘⇧↩）" : "只通过这份，其余的还能接着批（⌘⇧↩）")
+            }
+        }
+    }
+
+    private func quiet(_ title: String, help: String, _ action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Palette.muted).help(help)
+    }
+}
+
+/// 一个视图上只能挂一个 sheet，所以这个挂在背景上。
+struct OverallHost: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        Color.clear.sheet(isPresented: $model.isWritingOverall) { OverallSheet(model: model) }
+    }
+}
+
+struct OverallSheet: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("对整篇的意见").font(.system(size: 15, weight: .semibold))
+            TextEditor(text: $model.overallNote)
+                .font(.system(size: 14))
+                .frame(height: 110)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.line))
+                .accessibilityLabel("对整篇的意见")
+            Text("马上送给对方，回应显示在第一份文件的最上面。").font(.system(size: 12)).foregroundStyle(Palette.muted)
+            HStack {
+                Button("取消") { model.isWritingOverall = false }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button { model.sendOverall() } label: { Text("送出") }
+                    .buttonStyle(MarkButtonStyle())
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(model.overallNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .background(Palette.paper)
+    }
+}
+
+/// 实时审阅的「通过」。只有还有没送的、没处理完的，或者这是最后一份时才会出现。
+struct ApproveSheet: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("通过 \(model.title)").font(.system(size: 15, weight: .semibold))
+            if model.heldCount > 0 { line("还有 \(model.heldCount) 条批注没送出，会一起送给对方改。") }
+            if model.waitingCount > 0 { line("还有 \(model.waitingCount) 条对方没处理完，它会接着改完。") }
+            if model.draftCount > 0 {
+                Toggle("把没写完的 \(model.draftCount) 条草稿也送出去", isOn: $model.includeDrafts).font(.system(size: 13))
+            }
+            if model.unsaidCount > 0 {
+                Text("有 \(model.unsaidCount) 条回复写了一半没发出，通过后就发不了了。").font(.system(size: 13)).foregroundStyle(Palette.mark)
+            }
+            if model.othersLeft.isEmpty {
+                line("通过后这次审阅就结束了。")
+            } else {
+                line("只锁住这一份。还没通过的：\(model.othersLeft.joined(separator: "、"))")
+            }
+            if !model.othersLeft.isEmpty, !model.unviewed.isEmpty {
+                Text("还没打开看过：\(model.unviewed.joined(separator: "、"))").font(.system(size: 13)).foregroundStyle(Palette.mark)
+            }
+            HStack(spacing: 10) {
+                Button("继续审阅") { model.cancelFinish() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                if !model.othersLeft.isEmpty { Button("全部通过") { model.approve(all: true) } }
+                Button { model.approve(all: false) } label: { Text(model.othersLeft.isEmpty ? "通过" : "通过这份") }
+                    .buttonStyle(MarkButtonStyle())
+                    .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .background(Palette.paper)
+    }
+
+    private func line(_ text: String) -> some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(Palette.muted)
     }
 }
 

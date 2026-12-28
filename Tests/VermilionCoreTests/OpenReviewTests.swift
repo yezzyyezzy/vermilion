@@ -89,10 +89,10 @@ import Testing
         #expect(call.argument.contains(#""mode":"watch""#))
         #expect(try open.current.handle(.remove(id: "a1")) == nil && open.items.count == 1)
 
-        open.checkOthers(now: start)
+        open.checkChanges(now: start)
         #expect(open.changed.isEmpty)
         try box.write("b.md", "乙文，改过\n")
-        open.checkOthers(now: start)
+        open.checkChanges(now: start)
         #expect(open.changed == [1])
         #expect(open.status(now: start) == "Claude Code 正在修改 · 刚刚改过 b.md")
         let later = start.addingTimeInterval(300)
@@ -111,6 +111,61 @@ import Testing
         #expect(nextOpen.current.baseline == "乙文\n" && nextOpen.current.mode == .review)
         // 应用重启后，正在改的那次接得上。
         #expect(OpenReview(session: session, store: box.store).changed == [1])
+    }
+
+    /// 左侧的小字只看文件自己，点开哪一份都不变。
+    @Test func fileStatusIgnoresSelection() throws {
+        let a = try box.write("a.md", "甲文\n"), b = try box.write("b.md", "乙文\n"), c = try box.write("c.md", "丙文\n")
+        let d = try box.write("d.md", "丁文\n"), now = Date()
+        let first = try box.store.open(paths: [a, b], client: "agy"), second = try box.store.open(paths: [c, d], client: "agy")
+        let queue = ReviewQueue(store: box.store)
+        func rows(_ current: OpenReview?) -> [String: [String]] {
+            Dictionary(uniqueKeysWithValues: queue.refresh(current: current, now: now).map { open in
+                (open.session.id, open.documents.indices.map(open.fileStatus))
+            })
+        }
+        #expect(rows(nil) == [first.id: ["还没看", "还没看"], second.id: ["还没看", "还没看"]])
+
+        // 待审：看过的切走以后还算看过。
+        let one = queue.review(first), two = queue.review(second)
+        one.select(0)
+        try annotate(one.current, "甲文", "改")
+        one.select(1)
+        two.select(0)
+        let pending = [first.id: ["1 条批注", "没有批注"], second.id: ["没有批注", "还没看"]]
+        #expect(rows(one) == pending && rows(two) == pending && rows(nil) == pending)
+        #expect(queue.review(first) === one)
+
+        // 送回以后：没开着的那次，文件改了也要显示。
+        for (open, session) in [(one, first), (two, second)] {
+            try open.finish(.changesRequested, now: now)
+            try box.store.heartbeat(session, waiting: false, serving: true, now: now)
+        }
+        let sent = [first.id: ["1 条批注，还没改", "没有批注"], second.id: ["没有批注", "没有批注"]]
+        #expect(rows(one) == sent && rows(two) == sent)
+        try box.write("a.md", "甲文，改过\n")
+        let changed = [first.id: ["已改动", "没有批注"], second.id: ["没有批注", "没有批注"]]
+        #expect(rows(two) == changed)
+        one.checkChanges(now: now)
+        #expect(rows(one) == changed && rows(nil) == changed)
+    }
+
+    /// 用户解锁后自己改的字，不算对方改的。
+    @Test func ownEditsAreNotTheirs() throws {
+        let a = try box.write("a.md", "甲文\n")
+        let open = OpenReview(session: try box.store.open(path: a, client: "agy"), store: box.store)
+        try annotate(open.current, "甲文", "改")
+        try open.finish(.changesRequested)
+        open.unlock()
+        let generation = try #require(sent(open.current.load(force: true))["generation"] as? Int)
+        let page = render("甲文，自己改\n")
+        _ = try open.current.handle(.edited(generation: generation, version: 1, markdown: "甲文，自己改\n", text: page.text,
+                                            blocks: page.blocks, headings: [], positions: [:]))
+        open.checkChanges()
+        #expect(open.fileStatus(0) == "1 条批注，还没改")
+        try box.write("a.md", "甲文，对方改\n")
+        open.checkChanges()
+        #expect(open.fileStatus(0) == "已改动")
     }
 
     private func sent(_ call: WebCall?) throws -> [String: Any] {

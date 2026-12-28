@@ -9,6 +9,11 @@ public struct Session: Equatable, Sendable {
     var waiterURL: URL { directory.appendingPathComponent("waiter.json") }
     public var resultURL: URL { directory.appendingPathComponent("result.json") }
 
+    /// 实时送出的批注，应用写。
+    var commentsURL: URL { directory.appendingPathComponent("comments.json") }
+    /// 对方的回应，vermilion 写。
+    var repliesURL: URL { directory.appendingPathComponent("replies.json") }
+
     // 第一份文件叫 draft.json，后面的叫 draft-2.json、draft-3.json。
     func draftURL(_ file: Int = 0) -> URL { numbered("draft", file, "json") }
     /// 送审时的原文，vermilion 写。
@@ -21,7 +26,7 @@ public struct Session: Equatable, Sendable {
     }
 }
 
-/// 会话文件夹。每个文件只有一个写入方：request、waiter、snapshot 归 vermilion，draft、reviewed、result 归应用。
+/// 会话文件夹。每个文件只有一个写入方：request、waiter、snapshot、replies 归 vermilion，draft、comments、reviewed、result 归应用。
 public struct SessionStore: Sendable {
     public static let retention: TimeInterval = 30 * 24 * 3600
 
@@ -149,11 +154,15 @@ public struct SessionStore: Sendable {
         (try? MarkdownFile.load(session.reviewedURL(file).path))?.text
     }
 
+    func snapshot(_ session: Session, file: Int) -> String? {
+        (try? MarkdownFile.load(session.snapshotURL(file).path))?.text
+    }
+
     // MARK: vermilion 写
 
     /// 其中任何一份文件有未完成的会话就接着用，把没有的文件加进去；否则新建。
     public func open(paths: [String], client: String, note: String? = nil, previousSessionId: String? = nil,
-                     replies: [Reply] = [], now: Date = Date()) throws -> Session {
+                     replies: [Reply] = [], live: Bool = false, now: Date = Date()) throws -> Session {
         var files: [FileReference] = []
         for path in paths {
             let real = try resolveRealPath(path)
@@ -177,6 +186,7 @@ public struct SessionStore: Sendable {
                         existing.request.files.append(file)
                     }
                     existing.request.client = client
+                    existing.request.live = live
                     existing.request.note = note ?? existing.request.note
                     existing.request.previousSessionId = previous ?? existing.request.previousSessionId
                     if !replies.isEmpty { existing.request.replies = replies }
@@ -187,7 +197,7 @@ public struct SessionStore: Sendable {
             removeExpired(now: now)
             let id = UUID().uuidString
             let request = SessionRequest(sessionId: id, files: files, client: client, note: note,
-                                         previousSessionId: previous, replies: replies, createdAt: now)
+                                         previousSessionId: previous, replies: replies, live: live, createdAt: now)
             let session = Session(directory: root.appendingPathComponent(id), request: request)
             try makePrivateDirectory(session.directory)
             // request.json 最后写：它出现时，会话才算建好。
@@ -235,7 +245,7 @@ public struct SessionStore: Sendable {
     }
 
     /// 几个 vermilion 同时启动时，查找和新建必须一起完成。
-    private func locked<T>(_ body: () throws -> T) throws -> T {
+    func locked<T>(_ body: () throws -> T) throws -> T {
         try makePrivateDirectory(root)
         let descriptor = Foundation.open(root.appendingPathComponent(".lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw VermilionError.system("打不开会话目录：\(root.path)") }

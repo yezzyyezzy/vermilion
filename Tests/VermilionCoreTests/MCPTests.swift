@@ -73,7 +73,7 @@ private final class Client: @unchecked Sendable {
         #expect((discover["supportedVersions"] as? [String])?.first == "2026-07-28")
         #expect(discover["resultType"] as? String == "complete" && discover["cacheScope"] as? String == "private")
         let tools = (try c.answer(2)["result"] as? [String: Any])?["tools"] as? [[String: Any]]
-        #expect(tools?.compactMap { $0["name"] as? String } == ["request_review", "get_review"])
+        #expect(tools?.compactMap { $0["name"] as? String } == ["request_review", "reply_and_wait", "get_review"])
         #expect((try c.answer(3)["error"] as? [String: Any])?["code"] as? Int == -32022)
     }
 
@@ -152,5 +152,50 @@ private final class Client: @unchecked Sendable {
             #expect(try c.text(i).1, "\(arguments)")
         }
         #expect(c.box.store.all().isEmpty)
+    }
+
+    private func say(_ session: Session, _ seq: Int, _ text: String) throws {
+        let a = Annotation(id: "a\(seq)", kind: .comment, quote: "原", prefix: "", suffix: "", startLine: 1, endLine: 1,
+                           sourceExcerpt: "原", body: text, replacement: nil, orphaned: false)
+        var log = c.box.store.comments(session)
+        log.messages.append(CommentMessage(seq: seq, annotationId: a.id, file: 0, text: text, annotation: a, isFollowUp: false, sentAt: Date()))
+        try c.box.store.save(log, for: session)
+    }
+
+    private func answer(_ seq: Int) -> [[String: Any]] { [["annotation_id": "a\(seq)", "status": "done", "message": "好"]] }
+
+    @Test func liveCommentsOneAtATime() throws {
+        let path = try c.box.write("a.md", "原")
+        c.call(1, "request_review", ["path": path])
+        let session = try c.session()
+        #expect(session.request.live)
+        try say(session, 1, "一")
+        #expect(try c.text(1).0.hasPrefix("新批注 1 条，审阅还没结束。处理完调用 reply_and_wait，每条都要回应。\n会话：\(session.id)\n文件：\(path)"))
+        #expect(c.box.store.waiter(session)?.isServing(now: Date()) == true)
+        c.call(2, "get_review", ["session_id": session.id])
+        #expect(try c.text(2).0.hasPrefix("审阅还没结束，有 1 条批注没有回应"))
+
+        c.call(3, "reply_and_wait", ["session_id": session.id, "replies": answer(1)])
+        for _ in 0..<200 where c.box.store.waiter(session)?.waiting != true { usleep(10_000) }
+        #expect(c.box.store.replies(session).answers.map(\.reply.message) == ["好"])
+        // 旧的那次没人收了，对方又调用一次：批注送给新的。
+        c.call(4, "reply_and_wait", ["session_id": session.id, "replies": []])
+        #expect(try c.text(3).0.contains("由后来的一次调用接手"))
+        try say(session, 2, "二")
+        #expect(try c.text(4).0.contains("[a2]"))
+
+        // 照旧习惯用 request_review 回应，也算数。
+        c.call(5, "request_review", ["path": path, "previous_session_id": session.id, "replies": answer(2)])
+        #expect(try c.session(1).id == session.id)
+        c.call(6, "reply_and_wait", ["session_id": session.id, "replies": answer(9)])
+        #expect(try c.text(6).1)
+        try say(session, 3, "三")
+        _ = try c.text(5)
+        try c.box.store.save(ReviewResult(session, .approved), for: session)
+        c.call(7, "reply_and_wait", ["session_id": session.id, "replies": []])
+        let end = try c.text(7).0
+        #expect(end.hasPrefix("审阅结束：通过") && end.contains("还有 1 条批注没处理") && end.contains("[a3]"))
+        c.call(8, "reply_and_wait", ["session_id": session.id, "replies": answer(3)])
+        #expect(try c.text(8).0.contains("不要再改这些文件"))
     }
 }

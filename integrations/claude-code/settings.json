@@ -1,1 +1,1 @@
-{ "permissions": { "allow": ["mcp__vermilion__request_review", "mcp__vermilion__get_review"] } }
+{ "permissions": { "allow": ["mcp__vermilion__request_review", "mcp__vermilion__reply_and_wait", "mcp__vermilion__get_review"] } }

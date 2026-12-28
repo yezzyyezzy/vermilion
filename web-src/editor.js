@@ -81,6 +81,25 @@ function changeSet(doc, blocks, { changed, gone }, fresh) {
   return DecorationSet.create(doc, list);
 }
 
+// ---- 对方正在处理的段落：先锁住，免得两边改到一处 ----
+
+const locks = new PluginKey("locks");
+const lockPlugin = (onLocked) => new Plugin({
+  key: locks,
+  state: {
+    init: () => DecorationSet.empty,
+    apply: (tr, set) => tr.getMeta(locks) ?? set.map(tr.mapping, tr.doc),
+  },
+  props: { decorations(state) { return this.getState(state); } },
+  filterTransaction(tr, state) {
+    if (!tr.docChanged) return true;
+    const same = locks.getState(state).find().every(({ from, to }) =>
+      tr.doc.slice(tr.mapping.map(from, 1), tr.mapping.map(to, -1)).eq(state.doc.slice(from, to)));
+    if (!same) onLocked();
+    return same;
+  },
+});
+
 // ---- 装饰：代码上色、中文着重号 ----
 
 const cache = new WeakMap();
@@ -431,8 +450,8 @@ function blockCommand(name) {
   };
 }
 
-export function createEditor(place, { onTransaction, onOpenLink, ...images }) {
-  const plugins = () => [annotationPlugin(), changesPlugin(), stylePlugin(), diagramPlugin(), tableGuard, rules, history(), keymap(keys), keymap(baseKeymap)];
+export function createEditor(place, { onTransaction, onOpenLink, onLocked, ...images }) {
+  const plugins = () => [annotationPlugin(), changesPlugin(), stylePlugin(), diagramPlugin(), tableGuard, lockPlugin(onLocked), rules, history(), keymap(keys), keymap(baseKeymap)];
   let editable = false;
   const view = new EditorView(place, {
     state: EditorState.create({ schema, plugins: plugins() }),
@@ -455,8 +474,9 @@ export function createEditor(place, { onTransaction, onOpenLink, ...images }) {
       return true;
     },
     dispatchTransaction(tr) {
-      view.updateState(view.state.apply(tr));
-      onTransaction(tr);
+      const { state, transactions } = view.state.applyTransaction(tr);
+      view.updateState(state);
+      if (transactions.length) onTransaction(tr);   // 不许改的地方，编辑器会把这次改动丢掉
     },
   });
   return {
@@ -468,6 +488,16 @@ export function createEditor(place, { onTransaction, onOpenLink, ...images }) {
     showChanges(blocks, difference, fresh) {
       const { tr, doc } = view.state;
       view.dispatch(tr.setMeta(changes, changeSet(doc, blocks, difference, fresh)).setMeta("addToHistory", false));
+    },
+    /** 锁住这几块，之前锁的放开。 */
+    lock(blocks) {
+      const { tr, doc } = view.state;
+      const set = DecorationSet.create(doc, blocks.map(({ pos, node }) => Decoration.node(pos - 1, pos - 1 + node.nodeSize, { class: "locked" })));
+      view.dispatch(tr.setMeta(locks, set).setMeta("addToHistory", false));
+    },
+    select(anchor, head) {
+      const { tr, doc } = view.state;
+      view.dispatch(tr.setSelection(TextSelection.between(doc.resolve(anchor), doc.resolve(head))));
     },
     /** 编辑器得到焦点时，WebKit 会滚到光标处。先把光标放到要点的地方，页面就不会跳走。 */
     focusAt({ clientX: left, clientY: top }) {

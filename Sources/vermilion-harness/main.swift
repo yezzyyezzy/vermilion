@@ -1,12 +1,12 @@
 // 只在 Linux 上测试用：代替 VermilionApp，把真正的 WebKit 页面接到 VermilionCore。
-// 标准输入每行一条 JSON：{"open":ID} {"message":"网页消息"} {"poll":true} {"file":1} {"unlock":true} {"finish":"approved","comment":""}
+// 标准输入每行一条 JSON：{"open":ID} {"message":"网页消息"} {"poll":true} {"file":1} {"unlock":true} {"hold":true} {"send":"总体意见"} {"approve":0} {"reopen":0} {"finish":"approved","comment":""}
 // 标准输出每行一条：{"function":…,"argument":…} 或 {"done":true} 或 {"error":…}
 import Foundation
 import VermilionCore
 
 struct Command: Decodable {
     var open: String?, message: String?, messages: String?, poll: Bool?, file: Int?, unlock: Bool?
-    var finish: Outcome?, comment: String?
+    var finish: Outcome?, comment: String?, hold: Bool?, send: String?, approve: Int?, reopen: Int?
 }
 
 func reply(_ object: [String: Any]) {
@@ -25,9 +25,9 @@ while let line = readLine() {
             call = try review!.current.load(force: true)
         } else if let json = command.message {
             guard let message = WebMessage.decode(json) else { throw VermilionError.system("看不懂的消息：\(json.prefix(200))") }
-            call = try review?.current.handle(message)
+            call = try review?.handle(message)
         } else if let json = command.messages {
-            for message in WebMessage.decodeList(json)! { call = try review?.current.handle(message) }
+            for message in WebMessage.decodeList(json)! { call = try review?.handle(message) }
         } else if let file = command.file {
             review?.select(file)
             call = try review?.current.load(force: true)
@@ -36,8 +36,19 @@ while let line = readLine() {
             call = try review?.current.load(force: true)
         } else if command.poll == true, let review {
             call = try review.current.load()
-            if call != nil { review.noteChange(review.index) }
-            review.checkOthers()
+            review.checkChanges()
+            if review.refreshReplies(), call == nil { call = try review.current.items() }
+        } else if let hold = command.hold {
+            review?.sendsImmediately = !hold
+        } else if let text = command.send {
+            try review?.sendHeld(in: review?.index, overall: text)
+            call = try review?.current.items()
+        } else if let file = command.approve {
+            try review?.approve(file)
+            call = try review?.current.load(force: true)
+        } else if let file = command.reopen {
+            try review?.reopen(file)
+            call = try review?.current.load(force: true)
         } else if let outcome = command.finish {
             try review?.setOverallComment(command.comment ?? "")
             try review?.finish(outcome)
