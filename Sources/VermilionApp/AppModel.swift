@@ -2,24 +2,6 @@ import AppKit
 import Combine
 import VermilionCore
 
-/// 左侧的一行：某次审阅里的一份文件。
-struct QueueEntry: Identifiable, Equatable {
-    let session: String
-    let file: Int
-    let name: String
-    let detail: String
-    let isChanged: Bool
-    var id: String { "\(session)#\(file)" }
-}
-
-/// 左侧的一组：命令行工具里同一个会话送来的文件。
-struct QueueGroup: Identifiable, Equatable {
-    let id: String
-    let title: String
-    let detail: String
-    let entries: [QueueEntry]
-}
-
 /// 正文宽度。rawValue 会存进偏好设置，也传给网页，各是多宽写在 theme.css 里。
 enum PageWidth: String, CaseIterable, Identifiable {
     case standard, medium, wide, fit
@@ -73,8 +55,7 @@ enum TextSize {
 // 只装 Command Line Tools 的机器编译不了，所以界面代码里不用 @State。
 @MainActor
 final class AppModel: ObservableObject {
-    @Published private(set) var groups: [QueueGroup] = []
-    var queue: [QueueEntry] { groups.flatMap(\.entries) }
+    @Published private(set) var list = QueueList()
     @Published private(set) var currentID: String?          // 左侧那一行的 ID，或只阅读时的文件路径
     @Published private(set) var title = ""
     @Published private(set) var status = ""
@@ -88,7 +69,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var emptyMessage = "没有待审的文件"
     @Published private(set) var fileError: String?
     @Published var notice: String?
-    @Published var sidebarVisible = true
+    @Published private var sidebarVisible = true
+    @Published private var sidebarAsked = false
     @Published var pageWidth = UserDefaults.standard.string(forKey: "pageWidth").flatMap(PageWidth.init) ?? .standard {
         didSet {
             UserDefaults.standard.set(pageWidth.rawValue, forKey: "pageWidth")
@@ -151,7 +133,7 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.tick() }
         }
         tick()
-        if controller == nil, let first = queue.first { select(first) }
+        if controller == nil, let first = list.first { select(first) }
     }
 
     // MARK: 打开
@@ -179,6 +161,7 @@ final class AppModel: ObservableObject {
             if let review, isBusy(review), !continues(review, session) {
                 sidebarVisible = true
                 refreshQueue()
+                list.reveal(session: id)
                 notice = "\(session.request.paths[0].lastPathComponent) 也在等你审，已排在左侧"
                 return
             }
@@ -238,6 +221,7 @@ final class AppModel: ObservableObject {
         failures = 0
         reload(force: true)
         refreshQueue()
+        if let review { list.reveal(session: review.session.id) }
         sync()
     }
 
@@ -270,21 +254,26 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshQueue() {
-        let groups = Conversation.group(reviews.refresh(current: review)).map { conversation -> QueueGroup in
-            let entries = conversation.reviews.flatMap { open -> [QueueEntry] in
-                let paths = open.session.request.paths, names = paths.map(\.lastPathComponent)
-                return open.documents.indices.map { file in
-                    // 几份文件重名时，带上所在文件夹。
-                    let name = names.filter { $0 == names[file] }.count > 1
-                        ? paths[file].split(separator: "/").suffix(2).joined(separator: "/") : names[file]
-                    return QueueEntry(session: open.session.id, file: file, name: name,
-                                      detail: open.fileStatus(file), isChanged: open.changed.contains(file))
-                }
-            }
-            return QueueGroup(id: conversation.id, title: conversation.title, detail: conversation.detail, entries: entries)
-        }
-        if groups != self.groups { self.groups = groups }
+        var next = list
+        next.currentID = currentID
+        next.update(reviews.groups(current: review))
+        if next != list { list = next }
     }
+
+    // MARK: 左侧
+
+    /// 手上不止一份文件时自动出现。只有以前通过的，等用户自己点开。
+    var showsSidebar: Bool { sidebarVisible && list.hasOthers && (list.showsByItself || sidebarAsked) }
+
+    func toggleSidebar() {
+        let show = !showsSidebar
+        sidebarVisible = show
+        sidebarAsked = show
+    }
+
+    func show(only group: String?) { list.show(only: group) }
+    func togglePassed(in group: String) { list.toggle(group) }
+    func togglePassed() { list.togglePassed() }
 
     private func updateStatus() {
         let text = review?.status() ?? (reader == nil ? "" : "只阅读")
