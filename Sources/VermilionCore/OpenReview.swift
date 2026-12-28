@@ -23,7 +23,13 @@ public final class OpenReview {
     private var lastChange: (at: Date, file: Int)?
 
     /// path 是想先看的文件，没有就看第一份。
-    public init(session: Session, store: SessionStore, showing path: String? = nil) {
+    public convenience init(session: Session, store: SessionStore, showing path: String? = nil) {
+        self.init(unopened: session, store: store)
+        select(path.flatMap { session.request.paths.firstIndex(of: $0) } ?? 0)
+    }
+
+    /// 只列在左侧、用户还没点开，不算看过。
+    init(unopened session: Session, store: SessionStore) {
         self.session = session
         self.store = store
         live = LiveReview(session: session, store: store)
@@ -33,7 +39,6 @@ public final class OpenReview {
         }
         addDocuments()
         showReplies()
-        select(path.flatMap { session.request.paths.firstIndex(of: $0) } ?? 0)
     }
 
     public var current: DocumentController { documents[index] }
@@ -59,17 +64,12 @@ public final class OpenReview {
         return true
     }
 
-    /// 看一眼没在显示的文件；正在显示的那份由 current.load() 负责。
-    public func checkOthers(now: Date = Date()) {
-        for (file, document) in documents.enumerated() where file != index {
-            if document.contentChanged() { noteChange(file, now: now) }
+    /// 看一眼每份文件有没有被对方改过。重新排版由 current.load() 负责。
+    public func checkChanges(now: Date = Date()) {
+        for (file, document) in documents.enumerated() where document.contentChanged() && (phase != .reviewing || isLive) {
+            changed.insert(file)
+            lastChange = (now, file)
         }
-    }
-
-    public func noteChange(_ file: Int, now: Date = Date()) {
-        guard phase != .reviewing else { return }
-        changed.insert(file)
-        lastChange = (now, file)
     }
 
     // MARK: 实时
@@ -79,8 +79,11 @@ public final class OpenReview {
 
     /// 处理当前文件的网页消息。实时审阅走这里，批注和正文的变化才会送给对方。
     public func handle(_ message: WebMessage) throws -> WebCall? {
-        guard isLive, phase == .reviewing else { return try current.handle(message) }
+        guard isLive, phase == .reviewing, !isApproved(index) else { return try current.handle(message) }
         switch message {
+        case .reply(let id, let text):
+            try live.followUp(id, text)
+            return try current.items()
         case .remove(let id) where live.isSent(id):
             guard try live.withdraw(id) else { throw VermilionError.system("对方已经收到这条批注，收不回来了，可以接着往下说") }
         case .save(_, let id?, _, _, _, _, _) where live.isSent(id):
@@ -90,20 +93,56 @@ public final class OpenReview {
         let call = try current.handle(message)
         if case .edited = message { try live.noteUserEdit() }
         try live.moved(current.review?.items.map(\.annotation) ?? [])
-        if sendsImmediately, case .save(_, _, _, _, _, _, false) = message { try sendHeld() }
+        if sendsImmediately, case .save(_, _, _, _, _, _, false) = message { try sendHeld(in: index) }
+        // 送出以后卡片上的状态也变了。
+        if case .save = message { return try current.items() }
         return call
     }
 
-    /// 写好、还没送出的批注。
-    public var held: [DraftItem] { items.filter { !$0.isDraft && !live.isSent($0.annotation.id) } }
+    /// 写好、还没送出的批注。file 是第几份文件，nil 表示全部。
+    public func held(in file: Int? = nil) -> [DraftItem] { unsent(in: file).filter { !$0.isDraft } }
+    /// 连没写完的草稿也算上。
+    public func unsent(in file: Int? = nil) -> [DraftItem] {
+        documents.indices.filter { file == nil || $0 == file }.flatMap { documents[$0].review?.items ?? [] }
+            .filter { !live.isSent($0.annotation.id) }
+    }
+    /// 送出了、对方还没回应的。
+    public func waitingCount(in file: Int? = nil) -> Int {
+        store.unanswered(session).filter { file == nil || $0.file == file }.count
+    }
 
-    /// 把写好的都送出去。「写完就送」每存一条就调用，「攒着一起送」由用户点。
-    public func sendHeld(overall: String = "", now: Date = Date()) throws {
+    /// 把写好的送出去，可以只送一份文件的。「写完就送」每存一条就调用，「攒着一起送」由用户点。
+    public func sendHeld(in file: Int? = nil, overall: String = "", includeDrafts: Bool = false, now: Date = Date()) throws {
         guard isLive, phase == .reviewing else { return }
-        let ready = documents.enumerated().flatMap { file, document in
-            (document.review?.items ?? []).filter { !$0.isDraft }.map { (file: file, annotation: $0.annotation) }
+        let ready = documents.indices.filter { file == nil || $0 == file }.flatMap { file in
+            (documents[file].review?.items ?? []).filter { includeDrafts || !$0.isDraft }.map { (file: file, annotation: $0.annotation) }
         }
         try live.send(ready, overall: overall, now: now)
+    }
+
+    public func sendOverall(_ text: String, now: Date = Date()) throws {
+        guard isLive, phase == .reviewing else { return }
+        try live.send([], overall: text, now: now)
+    }
+
+    public func isApproved(_ file: Int) -> Bool { live.log.approvedFiles.contains(file) }
+
+    /// 通过一份文件：只锁住这一份，别的照样能批。全部通过了，这次审阅才结束。
+    public func approve(_ file: Int, includeDrafts: Bool = true, now: Date = Date()) throws {
+        guard isLive, phase == .reviewing, documents.indices.contains(file) else { return }
+        try sendHeld(in: file, includeDrafts: includeDrafts, now: now)
+        try live.setApproved(file, true)
+        documents[file].mode = .watch
+        documents[file].isApproved = true
+        if documents.indices.allSatisfy(isApproved) { try finish(.approved, includeDrafts: includeDrafts, now: now) }
+    }
+
+    /// 撤回一份的通过。整次审阅结束以后就不能了。
+    public func reopen(_ file: Int) throws {
+        guard isLive, phase == .reviewing, isApproved(file) else { return }
+        try live.setApproved(file, false)
+        documents[file].mode = .review
+        documents[file].isApproved = false
     }
 
     public func followUp(_ id: String, _ text: String, now: Date = Date()) throws {
@@ -113,7 +152,7 @@ public final class OpenReview {
 
     /// 返回 true 表示有新的回应或状态变了。
     @discardableResult
-    public func refreshReplies() -> Bool { isLive && live.refresh() }
+    public func refreshReplies(now: Date = Date()) -> Bool { isLive && live.refresh(now: now) }
 
     // MARK: 结论
 
@@ -144,6 +183,19 @@ public final class OpenReview {
 
     // MARK: 状态
 
+    /// 左侧文件名下面的小字。只说这份文件自己的情况，和有没有选中它无关；对方在做什么由 status() 说。
+    public func fileStatus(_ file: Int) -> String {
+        let count = documents[file].review?.items.count ?? 0
+        switch phase {
+        case .reviewing where isLive && isApproved(file): return "已通过"
+        case .reviewing where isLive && changed.contains(file): return count > 0 ? "\(count) 条批注 · 已改动" : "已改动"
+        case .reviewing: return count > 0 ? "\(count) 条批注" : viewed.contains(file) ? "没有批注" : "还没看"
+        case .revising: return changed.contains(file) ? "已改动" : count > 0 ? "\(count) 条批注，还没改" : "没有批注"
+        case .approved: return "已通过"
+        case .dismissed: return "已放弃"
+        }
+    }
+
     public func status(now: Date = Date()) -> String {
         let name = displayName(client: session.request.client)
         let waiter = store.waiter(session)
@@ -152,7 +204,9 @@ public final class OpenReview {
             if isLive, waiter?.isServing(now: now) == true { return liveStatus(name, waiter, now) }
             guard waiter?.isConnected(now: now) == true else { return "\(name) 已断开，批注会保留" }
             return "\(name) 在等你" + (session.request.note.map { " · \($0)" } ?? "")
-        case .approved: return "已通过"
+        case .approved:
+            let left = isLive && waiter?.isServing(now: now) == true ? waitingCount() : 0
+            return left > 0 ? "已通过，\(name) 正在改完剩下的 \(left) 条" : "已通过"
         case .dismissed: return "已放弃这次审阅"
         case .revising: break
         }
@@ -208,6 +262,7 @@ public final class OpenReview {
         for file in documents.count..<session.request.files.count {
             documents.append(DocumentController(path: session.request.files[file].path,
                                                 review: Review(session: session, store: store, file: file)))
+            if isLive { documents[file].live = live }
             prepare(file)
         }
     }
@@ -224,7 +279,15 @@ public final class OpenReview {
         let document = documents[file]
         if phase == .reviewing {
             document.baseline = store.previousText(path: document.path, before: session)
+            // 实时审阅里对方随时在改，绿线和送审时的内容比。用户自己改的会记进去，所以应用重启后接着用那一份。
+            if isLive {
+                document.baseline = store.reviewed(session, file: file) ?? document.baseline ?? store.snapshot(session, file: file)
+                _ = document.contentChanged()
+                document.isApproved = isApproved(file)
+                document.mode = document.isApproved ? .watch : .review
+            }
         } else {
+            document.isApproved = false
             document.mode = isUnlocked ? .edit : .watch
             document.baseline = store.reviewed(session, file: file)
             _ = document.contentChanged()   // 记下现在的内容，之后的改动才算

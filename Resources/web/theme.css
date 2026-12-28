@@ -134,6 +134,13 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--link); outl
 .card .reply:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .reply .avatar { background: var(--muted); }
 .reply.question .when { color: var(--text); font-weight: 500; }
+.reply.mine .avatar { background: var(--mark); }
+.card .fold { margin-top: 8px; color: var(--muted); }
+.card.active .fold, .card:not(.active) .older { display: none; }
+.card .state { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.card .state.working { color: var(--c1); }
+.card .answer { margin-top: 8px; padding: 4px 10px; border: 1px solid var(--edge); border-radius: 8px; }
+.card .answer:hover { background: var(--hover); }
 .said { white-space: pre-wrap; overflow-wrap: anywhere; }
 .card .actions { display: none; gap: 10px; color: var(--muted); font-size: 12px; }
 .card:hover .actions, .card.active .actions, .card:focus-within .actions { display: flex; }
@@ -186,6 +193,8 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--link); outl
 td.changed::after, th.changed::after, pre.changed::after { left: 0; }
 .added, td.whole, th.whole { background: var(--added); }
 .cut-here { display: inline-block; width: 0; height: 1em; margin: 0 1px; border-left: 2px dotted var(--c1); vertical-align: text-bottom; }
+/* 对方正在处理的那一段，暂时改不了 */
+.locked { color: var(--muted); }
 .gone { height: 0; margin: 8px 0; border-top: 2px dotted var(--c1); }
 @media (prefers-reduced-motion: no-preference) {
   .fresh { animation: fresh 2.5s ease-out; }

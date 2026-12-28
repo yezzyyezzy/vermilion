@@ -24,6 +24,8 @@ public struct CommentLog: Codable, Equatable, Sendable {
     public var messages: [CommentMessage] = []
     /// 用户自己存了几次正文，用来提醒对方重新读文件。
     public var userEdits = 0
+    /// 已经通过的文件，是会话里的第几份。
+    public var approvedFiles: [Int] = []
     public init() {}
 }
 
@@ -98,7 +100,7 @@ extension SessionStore {
             replies.seenEdits = log.userEdits
             replies.deliveredAt = now
             try JSONFile.write(replies, to: session.repliesURL)
-            return LiveBatch(messages: messages, again: again, userEdited: edited)
+            return LiveBatch(messages: messages, again: again, userEdited: edited, approvedFiles: log.approvedFiles)
         }
     }
 
@@ -125,6 +127,7 @@ struct LiveBatch: Equatable {
     var messages: [CommentMessage]
     var again: Set<Int>
     var userEdited: Bool
+    var approvedFiles: [Int] = []
 }
 
 /// 等下一条批注，或者等到结论。
@@ -166,20 +169,35 @@ public final class LiveReview {
     private let store: SessionStore
     public private(set) var log: CommentLog
     public private(set) var replies: ReplyLog
+    private var waiter: Waiter?
+    private var now = Date()
+    private struct Snapshot: Equatable { var state: ThreadState, isLocked: Bool }
+    private var shown: [Snapshot] = []
+    private var answered = 0
 
     init(session: Session, store: SessionStore) {
         self.session = session
         self.store = store
         log = store.comments(session)
         replies = store.replies(session)
+        refresh()
     }
 
     /// 返回 true 表示对方有新动静。
     @discardableResult
-    func refresh() -> Bool {
-        let latest = store.replies(session)
-        defer { replies = latest }
-        return latest != replies
+    func refresh(now: Date = Date()) -> Bool {
+        replies = store.replies(session)
+        waiter = store.waiter(session)
+        self.now = now
+        let latest = Set(log.messages.map(\.annotationId)).sorted().map { Snapshot(state: thread($0).state, isLocked: isLocked($0)) }
+        defer { (shown, answered) = (latest, replies.answers.count) }
+        return latest != shown || replies.answers.count != answered
+    }
+
+    /// 对方正在处理时，那一段先锁住，免得两边改到一处。太久没有回应就放开。
+    func isLocked(_ id: String) -> Bool {
+        guard id != CommentMessage.wholeReview, thread(id).state == .working, let since = replies.deliveredAt else { return false }
+        return now.timeIntervalSince(since) < 180
     }
 
     func isSent(_ id: String) -> Bool { log.messages.contains { $0.annotationId == id } }
@@ -208,14 +226,25 @@ public final class LiveReview {
         try save(next)
     }
 
+    func canWithdraw(_ id: String) -> Bool {
+        isSent(id) && !log.messages.contains { $0.annotationId == id && replies.deliveryCount($0) > 0 }
+    }
+
     /// 只有对方还没取走的能收回。
     func withdraw(_ id: String) throws -> Bool {
         replies = store.replies(session)
-        guard !log.messages.contains(where: { $0.annotationId == id && replies.deliveryCount($0) > 0 }) else { return false }
+        guard canWithdraw(id) else { return false }
         var next = log
         next.messages.removeAll { $0.annotationId == id }
         try save(next)
         return true
+    }
+
+    func setApproved(_ file: Int, _ approved: Bool) throws {
+        var next = log
+        next.approvedFiles.removeAll { $0 == file }
+        if approved { next.approvedFiles.append(file) }
+        try save(next)
     }
 
     func noteUserEdit() throws {
@@ -250,9 +279,10 @@ public final class LiveReview {
         guard let last else { return .held }
         if replies.isAnswered(last), let answer { return .answered(answer.reply.status) }
         let count = replies.deliveryCount(last)
-        guard count > 0 else { return .queued }
         // 送了两次，对方又回来等下一条，说明这条漏掉了。
-        return count >= SessionStore.maxDeliveries && store.waiter(session)?.waiting == true ? .unanswered : .working
+        if count >= SessionStore.maxDeliveries, waiter?.isConnected(now: now) == true { return .unanswered }
+        // 对方取走以后断开了，回来时会再送一次。
+        return count > 0 && waiter?.isServing(now: now) == true ? .working : .queued
     }
 
     private func save(_ next: CommentLog) throws {

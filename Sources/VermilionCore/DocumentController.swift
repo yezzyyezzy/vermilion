@@ -32,9 +32,13 @@ public final class DocumentController {
         lastGeneration += 1
         return lastGeneration
     }
+    /// 实时批注的对话。nil 表示这次审阅不是实时的。
+    var live: LiveReview?
+    /// 只通过了这一份，整次审阅还没结束。
+    var isApproved = false
     private var loaded: (file: MarkdownFile, generation: Int)?
-    /// 重新加载之前的那份。用户在它上面打的字可能晚一步才到，合并时要用。
-    private var superseded: (file: MarkdownFile, generation: Int)?
+    /// 重新加载之前的几份。用户还在打字时网页会晚一点换上新内容，那时送来的改动以它们为底来合并。
+    private var superseded: [(file: MarkdownFile, generation: Int)] = []
     private var renderedGeneration: Int?
     private var stamp: String?
     private var version = 0
@@ -47,7 +51,7 @@ public final class DocumentController {
         mode = review == nil ? .read : .review
     }
 
-    /// 没在显示的文件也要知道它有没有被改。只看一眼内容，不排版。
+    /// 对方有没有改过这份文件，在不在显示都一样查。只看一眼内容，不排版。用户在应用里改的不算。
     func contentChanged() -> Bool {
         let now = MarkdownFile.stamp(path)
         guard now != nil, now != peekStamp else { return false }
@@ -69,12 +73,13 @@ public final class DocumentController {
 
     private func show(_ file: MarkdownFile) throws -> WebCall {
         let generation = DocumentController.nextGeneration()
-        superseded = loaded
+        if let loaded { superseded.append(loaded) }
         loaded = (file, generation)
 
-        struct Payload: Encodable { let docId: String, generation: Int, mode: DocumentMode, markdown: String, baseline: String? }
+        struct Payload: Encodable { let docId: String, generation: Int, mode: DocumentMode, markdown: String, baseline: String?, isLive: Bool, isApproved: Bool }
         return try call("load", Payload(docId: path, generation: generation, mode: mode,
-                                        markdown: file.text, baseline: baseline == file.text ? nil : baseline))
+                                        markdown: file.text, baseline: baseline == file.text ? nil : baseline,
+                                        isLive: live != nil, isApproved: isApproved))
     }
 
     /// 处理网页消息。返回值不是 nil 时，要交给网页执行。
@@ -87,6 +92,7 @@ public final class DocumentController {
             }
             self.headings = headings
             renderedGeneration = generation
+            superseded = superseded.suffix(1)
             version = 0
             try review?.show(rendered, contentHash: loaded.file.contentHash)
         case .edited(let generation, let version, let markdown, let text, let blocks, let headings, let positions):
@@ -100,7 +106,9 @@ public final class DocumentController {
                 }
                 let saved = try MarkdownFile.save(markdown, to: path, expectedHash: file.contentHash)
                 loaded = (saved, generation)
+                try keepOwnEdit(from: file.text, to: markdown)
                 stamp = MarkdownFile.stamp(path)
+                (peekStamp, peekHash) = (stamp, saved.contentHash)
                 review.markEdited()
             } catch {
                 let kept = try review.keepUnsaved(markdown)
@@ -126,21 +134,33 @@ public final class DocumentController {
         case .remove(let id):
             guard mode == .review else { return nil }
             try review?.remove(id: id)
-        case .ready, .openLink, .loadImage:
+        case .ready, .openLink, .loadImage, .reply, .unsaid:
             return nil
         }
         return try items()
     }
 
+    /// 绿线只标对方的改动，所以用户自己改的也写进用来比较的那份。
+    private func keepOwnEdit(from old: String, to new: String) throws {
+        guard live != nil, let review, let before = baseline, let after = Merge.lines(base: old, mine: new, theirs: before),
+              after != before else { return }
+        baseline = after
+        try review.store.saveReviewed(after, for: review.session, file: review.file)
+    }
+
     private func merge(_ mine: String, generation: Int) throws -> MarkdownFile {
-        let base = [loaded, superseded].compactMap { $0 }.first { $0.generation == generation }?.file
+        let at = superseded.firstIndex { $0.generation == generation }
+        let base = at.map { superseded[$0].file } ?? (loaded?.generation == generation ? loaded?.file : nil)
         let theirs = try MarkdownFile.load(path)
         guard let base, let text = Merge.lines(base: base.text, mine: mine, theirs: theirs.text) else {
             throw VermilionError.changedOnDisk(path)
         }
-        guard text != theirs.text else { return theirs }
-        let saved = try MarkdownFile.save(text, to: path, expectedHash: theirs.contentHash)
+        let saved = text == theirs.text ? theirs : try MarkdownFile.save(text, to: path, expectedHash: theirs.contentHash)
         stamp = MarkdownFile.stamp(path)
+        try keepOwnEdit(from: base.text, to: mine)
+        // 网页换上新内容之前，用户接着打的字是在 mine 上打的。
+        let latest = MarkdownFile(text: mine, contentHash: base.contentHash, path: path)
+        if let at { superseded[at].file = latest } else { loaded?.file = latest }
         return saved
     }
 
@@ -150,6 +170,7 @@ public final class DocumentController {
             let id: String, kind: AnnotationKind, text: String, quote: String, prefix: String
             let start: Int, end: Int, isDraft: Bool, orphaned: Bool
             let createdAt: Double?   // 毫秒
+            let thread: Talk?
         }
         struct Answer: Encodable { let status: ReplyStatus, message: String }
         /// start 等于 end 表示原文已经改掉，网页自己去找原来那一段在哪。
@@ -157,13 +178,14 @@ public final class DocumentController {
             let id: String, kind: AnnotationKind, text: String, quote: String, prefix: String
             let start: Int, end: Int, isElsewhere: Bool, replies: [Answer]
         }
-        struct Payload: Encodable { let version: Int, items: [Item], earlier: [Earlier], client: String }
+        struct Payload: Encodable { let version: Int, items: [Item], earlier: [Earlier], client: String, overall: Talk? }
         guard let review, let rendered = review.rendered, isRendered else { return nil }
         return try call("setItems", Payload(version: version, items: review.items.map {
             Item(id: $0.annotation.id, kind: $0.annotation.kind, text: $0.annotation.replacement ?? $0.annotation.body,
                  quote: $0.annotation.quote, prefix: $0.annotation.prefix, start: $0.start, end: $0.end, isDraft: $0.isDraft,
                  orphaned: $0.annotation.orphaned,
-                 createdAt: $0.createdAt.map { ($0.timeIntervalSince1970 * 1000).rounded() })
+                 createdAt: $0.createdAt.map { ($0.timeIntervalSince1970 * 1000).rounded() },
+                 thread: talk($0.annotation.id))
         }, earlier: earlier.map { note in
             let range = note.isElsewhere ? nil : note.annotation.flatMap(rendered.locate)
             return Earlier(id: "earlier-\(note.id)", kind: note.annotation?.kind ?? .comment,
@@ -171,7 +193,32 @@ public final class DocumentController {
                            quote: note.annotation?.quote ?? "", prefix: note.annotation?.prefix ?? "",
                            start: range?.lowerBound ?? 0, end: range?.upperBound ?? 0, isElsewhere: note.isElsewhere,
                            replies: note.replies.map { Answer(status: $0.status, message: $0.message) })
-        }, client: displayName(client: review.session.request.client)))
+        }, client: displayName(client: review.session.request.client),
+           overall: review.file == 0 ? talk(CommentMessage.wholeReview).flatMap { $0.said.isEmpty ? nil : $0 } : nil))
+    }
+
+    /// 一条批注的对话，按网页要的样子。
+    private struct Talk: Encodable {
+        struct Line: Encodable { let mine: Bool, text: String, status: ReplyStatus?, at: Double }
+        let state: String, isLocked: Bool, canWithdraw: Bool, said: [Line]
+    }
+
+    private func talk(_ id: String) -> Talk? {
+        guard let live else { return nil }
+        let thread = live.thread(id), state: String
+        switch thread.state {
+        case .held: state = "held"
+        case .queued: state = "queued"
+        case .working: state = "working"
+        case .answered: state = "answered"
+        case .unanswered: state = "unanswered"
+        }
+        return Talk(state: state, isLocked: live.isLocked(id), canWithdraw: live.canWithdraw(id), said: thread.entries.map {
+            switch $0 {
+            case .mine(let m): return .init(mine: true, text: m.text, status: nil, at: (m.sentAt.timeIntervalSince1970 * 1000).rounded())
+            case .theirs(let a): return .init(mine: false, text: a.reply.message, status: a.reply.status, at: (a.at.timeIntervalSince1970 * 1000).rounded())
+            }
+        })
     }
 
     private func call<T: Encodable>(_ function: String, _ value: T) throws -> WebCall {

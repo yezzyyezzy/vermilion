@@ -34,7 +34,13 @@ public enum ResultText {
     static func format(_ batch: LiveBatch, session: Session) -> String {
         (["新批注 \(batch.messages.count) 条，审阅还没结束。处理完调用 reply_and_wait，每条都要回应。", "会话：\(session.id)"]
             + (batch.userEdited ? ["用户刚直接改过文件，修改前请重新读取。"] : [])
+            + approved(batch, session)
             + list(batch.messages, again: batch.again, session)).joined(separator: "\n")
+    }
+
+    private static func approved(_ batch: LiveBatch, _ session: Session) -> [String] {
+        let paths = batch.approvedFiles.filter { session.request.paths.indices.contains($0) }.sorted().map { session.request.paths[$0] }
+        return paths.isEmpty ? [] : ["用户已经通过这几份，除了下面列出的批注，不要再改：" + paths.joined(separator: "、")]
     }
 
     /// 实时审阅的结论。leftover 是还没处理的批注。

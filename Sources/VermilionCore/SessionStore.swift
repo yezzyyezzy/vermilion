@@ -154,6 +154,10 @@ public struct SessionStore: Sendable {
         (try? MarkdownFile.load(session.reviewedURL(file).path))?.text
     }
 
+    func snapshot(_ session: Session, file: Int) -> String? {
+        (try? MarkdownFile.load(session.snapshotURL(file).path))?.text
+    }
+
     // MARK: vermilion 写
 
     /// 其中任何一份文件有未完成的会话就接着用，把没有的文件加进去；否则新建。

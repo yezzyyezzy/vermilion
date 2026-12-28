@@ -142,7 +142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return item
         })
         _ = add("审阅", [
-            own("完成…", #selector(finish(_:)), "\r", [.command, .shift]),
+            own("完成或通过…", #selector(finish(_:)), "\r", [.command, .shift]),
+            own("送出这份的批注", #selector(sendHeld(_:)), "\r", [.command, .option]),
+            own("整篇意见…", #selector(writeOverall(_:))),
+            own("全部通过…", #selector(approveAll(_:))),
             .separator(),
             own("批注选中的文字", #selector(commentSelection(_:)), "m", [.command, .option]),
             own("显示或隐藏批注", #selector(toggleComments(_:)), "c", [.option, .shift]),
@@ -161,8 +164,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
-        case #selector(finish(_:)), #selector(dismissReview(_:)): return model.canFinish
-        case #selector(commentSelection(_:)): return model.canFinish
+        case #selector(finish(_:)), #selector(commentSelection(_:)): return model.canFinish && !model.isApproved
+        case #selector(dismissReview(_:)): return model.canFinish
+        case #selector(sendHeld(_:)): return model.isLive && model.heldCount > 0
+        case #selector(writeOverall(_:)): return model.isLive
+        case #selector(approveAll(_:)): return model.isLive && !model.othersLeft.isEmpty
         case #selector(toggleComments(_:)): return model.hasCards
         case #selector(previousAnnotation(_:)), #selector(nextAnnotation(_:)): return model.hasCards
         case #selector(setPageWidth(_:)):
@@ -189,6 +195,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func setPageWidth(_ sender: NSMenuItem) {
         if let width = (sender.representedObject as? String).flatMap(PageWidth.init) { model.pageWidth = width }
+    }
+    @objc private func sendHeld(_ sender: Any?) { model.sendHeld() }
+    @objc private func writeOverall(_ sender: Any?) { model.beginOverall() }
+    @objc private func approveAll(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "全部通过？"
+        alert.informativeText = "这次审阅会结束。没送出的批注和草稿一起送给对方改。" + (model.unviewed.isEmpty ? "" : "还没打开看过：\(model.unviewed.joined(separator: "、"))")
+        alert.addButton(withTitle: "全部通过")
+        alert.addButton(withTitle: "继续审阅")
+        if alert.runModal() == .alertFirstButtonReturn { model.approveAll() }
     }
     @objc private func commentSelection(_ sender: Any?) { model.commentSelection() }
     @objc private func toggleComments(_ sender: Any?) { model.toggleComments() }

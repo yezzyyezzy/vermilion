@@ -17,6 +17,10 @@ public enum WebMessage: Equatable {
     case save(generation: Int, id: String?, start: Int, end: Int, kind: AnnotationKind, text: String, isDraft: Bool)
     case compose(generation: Int, id: String?, start: Int, end: Int, kind: AnnotationKind, text: String)
     case remove(id: String)
+    /// 在一条已经送出的批注下面接着说。
+    case reply(id: String, text: String)
+    /// 这份文件里写了一半、还没发出的回复有几条。
+    case unsaid(Int)
     case openLink(String)
     case loadImage(String)
 
@@ -32,6 +36,7 @@ public enum WebMessage: Equatable {
         var kind: AnnotationKind?
         var isDraft: Bool?
         var url: String?
+        var count: Int?
         var version: Int?
         var markdown: String?
         var positions: [String: [Int]]?
@@ -70,6 +75,10 @@ public enum WebMessage: Equatable {
             guard let isDraft = raw.isDraft else { return nil }
             return .save(generation: g, id: raw.id, start: start, end: end, kind: kind, text: text, isDraft: isDraft)
         case "remove": return raw.id.map { .remove(id: $0) }
+        case "reply":
+            guard let id = raw.id, let text = raw.text else { return nil }
+            return .reply(id: id, text: text)
+        case "unsaid": return raw.count.map { .unsaid($0) }
         case "openLink": return raw.url.map { .openLink($0) }
         case "loadImage": return raw.url.map { .loadImage($0) }
         default: return nil
