@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import WebKit
 import VermilionCore
 
@@ -13,6 +14,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     private static let maxRemoteImageBytes = 20 * 1024 * 1024
 
     private(set) var view: WKWebView!
+    private var appearanceWatch: AnyCancellable?
     var onMessage: ((WebMessage) -> Void)?
     var onCrash: (() -> Void)?
     var documentPath: (() -> String?)?
@@ -25,7 +27,10 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         configuration.userContentController.add(self, name: "vermilion")
         view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
-        view.underPageBackgroundColor = Palette.paperColor
+        // 网页视图只记下设的那一刻的颜色，所以每次换深浅色都要重设。
+        appearanceWatch = NSApplication.shared.publisher(for: \.effectiveAppearance).sink { [weak self] appearance in
+            appearance.performAsCurrentDrawingAppearance { self?.view.underPageBackgroundColor = Palette.paperColor }
+        }
     }
 
     func loadPage() {

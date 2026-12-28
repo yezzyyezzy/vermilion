@@ -727,12 +727,19 @@ function keepReading(spot, match) {
   window.scrollBy({ top: view.coordsAtPos(map.blocks[at].pos, 1).top - spot.top, behavior: "instant" });
 }
 
-/** 做一件会改变正文宽度的事，正在看的那一块留在原处。 */
+/** 做一件会让正文重新排版的事，正在看的那一块留在原处。 */
 function rearrange(change) {
   const spot = reading();
   change();
   layout();
   keepReading(spot, map.blocks.map((_, i) => i));
+}
+
+/** 用户换了宽度、字体或字号。浮着的按钮要跟着正文挪。 */
+function restyle(change) {
+  rearrange(change);
+  plus.hidden = true;
+  if (!tools.hidden) showTools();
 }
 
 let newsAt = null, newsTimer = 0;
@@ -864,9 +871,14 @@ window.vermilion = {
   },
   /** 正文宽度：standard、medium、wide 或 fit，各是多宽写在 theme.css 里。 */
   setWidth(name) {
-    rearrange(() => { document.body.dataset.width = name; });
-    plus.hidden = true;
-    if (!tools.hidden) showTools();
+    restyle(() => { document.body.dataset.width = name; });
+  },
+  /** 正文字体：sans 或 serif。size 是正文字号，单位像素，标题、表格和代码按比例跟着变。 */
+  setText(font, size) {
+    restyle(() => {
+      document.body.dataset.font = font;
+      document.body.style.setProperty("--size", `${size}px`);
+    });
   },
   scrollTo: scrollToHeading,
   setImage(source, dataURL) {

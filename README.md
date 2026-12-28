@@ -8,6 +8,7 @@ Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文
 - **不联网，不用账号，不收集数据。** 文档里的网络图片也要你点了才加载。详见[隐私](#隐私)。
 - **一次可以审几份文件。**
 - **代码、JSON、YAML 按行批。** 带行号和颜色，原样显示。写完代码不会自动弹出，跟 AI 说「给我审一下 config.json」就行。
+- **看着舒服。** 顶部的「显示设置」里可以选深浅色、黑体或宋体、字号和正文宽度。
 
 *Vermilion is a native macOS app for reviewing Markdown, code, JSON and YAML written by AI coding agents (Claude Code and AGY, the Google Antigravity CLI). Select text, leave comments or edit directly, and the agent revises while you watch. The interface is in Chinese only for now.*
 
