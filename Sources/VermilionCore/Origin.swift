@@ -143,7 +143,10 @@ public struct Conversation {
     public internal(set) var reviews: [OpenReview]
 
     /// 按会话归组，组的先后看最早的那次送审。查不到会话的，一次送审算一组。
-    public static func group(_ reviews: [OpenReview], now: Date = Date(), calendar: Calendar = .current) -> [Conversation] {
+    public static func group(_ unsorted: [OpenReview], now: Date = Date(), calendar: Calendar = .current) -> [Conversation] {
+        let reviews = unsorted.enumerated().sorted {
+            ($0.element.session.request.createdAt, $0.offset) < ($1.element.session.request.createdAt, $1.offset)
+        }.map(\.element)
         var order: [String] = [], members: [String: [OpenReview]] = [:]
         for review in reviews {
             let request = review.session.request
