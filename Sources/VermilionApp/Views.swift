@@ -15,6 +15,8 @@ enum Palette {
     static let line = Color(nsColor: dynamic(0xE4E4E3, 0x3A3937))
     /// 左侧会话标题条的底色。
     static let band = Color(nsColor: dynamic(0xEAE9E7, 0x33312F))
+    /// 左侧选中那行的边框。深色下底色差得少，主要靠它认。
+    static let selectedLine = Color(nsColor: dynamic(0xDAD9D7, 0x5F5C58))
     static let mark = Color(nsColor: dynamic(0xB8321F, 0xF07A62))
     static let changed = Color(nsColor: dynamic(0x1F754F, 0x6CC79B))
     static let onMark = Color(nsColor: dynamic(0xFFFFFF, 0x141716))
@@ -336,7 +338,7 @@ struct Sidebar: View {
                     if list.passedGroupCount > 0 {
                         FoldButton(title: "已通过的会话 \(list.passedGroupCount) 个", isOpen: list.isPassedOpen) { model.togglePassed() }
                             .help("最近 24 小时里全部通过的会话")
-                            .padding(.horizontal, SectionHeader.inset)
+                            .padding(.horizontal, SectionHeader.inset - 8)   // 按钮自带 8 点，箭头和标题条的对齐
                             .padding(.vertical, 6)
                         if !list.passedSections.isEmpty { Rule() }
                         ForEach(list.passedSections) { SectionView(model: model, section: $0) }
@@ -517,7 +519,7 @@ struct SidebarRow: View {
                 // 用正文的底色，和标题条的灰区分开，也看得出右边开着的就是它。
                 if isSelected {
                     RoundedRectangle(cornerRadius: 5).fill(Palette.paper)
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Palette.line))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Palette.selectedLine))
                 }
             }
             .contentShape(Rectangle())
