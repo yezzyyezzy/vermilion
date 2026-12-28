@@ -2,7 +2,7 @@
 
 应用当时叫 zhupi，后来改名 vermilion。这里是当时的脚本和记录，名字不改。
 
-Claude Code 已在 Mac 上测完，3、12、35 分钟全部通过。只剩 AGY，低优先级，有空再跑：
+Claude Code 和 AGY 都已在 Mac 上测完，3、12、35 分钟全部通过。CLI 大版本更新后想重测，运行：
 
     python3 docs/m0/zhupi_m0.py agy
 
