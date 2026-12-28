@@ -166,7 +166,7 @@ def test_round_trip():
     assert app.js("return !document.getElementById('tools').hidden"), "没有出现工具条"
     app.shot("2-选中")
     app.note("give numbers")
-    assert app.js("return document.querySelector('#composer textarea').value") == "give numbers"
+    app.until(lambda: app.js("return document.querySelector('#composer textarea').value") == "give numbers", "打完字")   # 机器忙时字到得晚
     app.shot("3-写批注")
     app.click("#composer .save")
     app.drag("一次迁完"); app.click("#tools [data-kind=replace]"); app.x("key", "ctrl+a"); app.type("big bang"); app.click("#composer .save")
@@ -851,6 +851,117 @@ def test_one_megabyte():
     print("1 MB：打开 %.1f 秒，批注打一个字 %.2f 秒，正文打一个字 %.2f 秒，%d 块" % (opened, typed, edited, len(app.log[1]["blocks"])))
     assert opened < 10 and typed < 1 and edited < 1
     assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
+CODE = """import json
+
+
+def load(path):
+    \"\"\"读配置。
+    # 这里不是注释\"\"\"
+    with open(path) as f:
+        return json.load(f)
+
+
+def save(path, data):
+    with open(path, "w") as f:
+        json.dump(data, f)
+"""
+
+
+def test_code():
+    """代码按行显示：行号对得上，能按行批注，直接改字只动那一行，对方改过的行有标记。"""
+    path, cli, session = begin("load.py", CODE)
+    app = App(); app.start(session, path)
+    assert app.js("return document.querySelectorAll('.line').length") == 13 + 1
+    assert app.js("return [...document.querySelectorAll('.line')].map(l => l.textContent).join('\\n')") == CODE
+    app.x("mousemove", 5, 5); app.shot("30-代码")
+    # 跨行的字符串两行都要上色
+    assert app.js("return [...document.querySelectorAll('.line')][5].querySelector('.hljs-string') !== null")
+    app.drag("json.load(f)")
+    assert app.js("return [...document.querySelectorAll('#tools > button')].filter(b => b.offsetWidth).map(b => b.textContent.trim() || b.dataset.kind)") == ["替换", "删除", "comment"]
+    app.note("check errors"); app.click("#composer .save")
+    app.drag("with open(path, ", "json.dump"); app.note("atomic"); app.click("#composer .save")
+    # 行首的加号批注整行
+    a = app.rect("def save"); app.x("mousemove", int(a[0]) + 5, int(a[1])); app.pump(.1)
+    app.click("#plus"); app.type("whole line"); app.click("#composer .save")
+    app.x("mousemove", 5, 5); app.shot("31-代码批注")
+    got = {i["annotation"]["body"]: i["annotation"] for i in app.draft()["items"]}
+    assert (got["check errors"]["startLine"], got["check errors"]["endLine"]) == (8, 8), got
+    assert (got["atomic"]["startLine"], got["atomic"]["endLine"]) == (12, 13), got["atomic"]
+    assert got["whole line"]["quote"] == "def save(path, data):" and got["whole line"]["startLine"] == 11
+    # 直接改：行尾换行接着缩进，Tab 不跳走
+    a = app.rect("return json.load(f)"); app.x("mousemove", int(a[2]) - 2, int(a[3])); app.x("click", 1); app.x("key", "End"); app.x("key", "Return")
+    app.type("# <done>"); app.x("key", "Tab"); app.x("key", "BackSpace")
+    want = CODE.replace("json.load(f)\n", "json.load(f)\n        # <done>   \n", 1)
+    app.until(lambda: open(path).read() == want, "存盘"); app.pump(.4)
+    got = {i["annotation"]["body"]: i["annotation"] for i in app.draft()["items"]}
+    assert got["atomic"]["startLine"] == 13, "批注没跟着往下走"
+    assert app.js("return [...document.querySelectorAll('.line')][8].querySelector('.hljs-comment')?.textContent.trim()") == "# <done>", "新打的字没上色"
+    # 点完成，看着对方改
+    app.send({"finish": "changes_requested", "comment": ""}); out = cli.communicate(timeout=5)[0]
+    assert "第 13–14 行 · 意见" in out, out
+    text = open(path).read().replace("json.load(f)", "json.load(f) or {}").replace("def save", "def helper():\n    pass\n\n\ndef save")
+    open(path, "w").write(text); app.send({"poll": True}); app.pump(.5)
+    app.shot("32-代码改动")
+    assert app.js("return document.querySelectorAll('.line.changed').length") >= 4
+    assert app.js("return [...document.querySelectorAll('.added')].map(a => a.textContent).join('')").startswith(" or {}")
+    assert not app.errors, app.errors
+    app.close()
+
+
+def test_json_and_yaml():
+    """JSON 不重新排版；很长的行折下来，不撑宽页面。"""
+    data = json.dumps({"name": "朱批", "count": 3, "ok": True, "note": None, "list": [1, 2, {"deep": "x" * 300}]}, ensure_ascii=False, indent=2)
+    yaml = "# 部署\nservice:\n  name: web\n  replicas: 3\n  env:\n    - KEY: value\n    - &a DEBUG: false\n---\nother: |\n  多行\n  文字\n"
+    path, cli, session = begin("a.json", data); other = os.path.join(WORK, "b.yaml"); open(other, "w").write(yaml)
+    app = App(); app.start(session, path)
+    app.x("mousemove", 5, 5); app.shot("33-JSON")
+    assert app.js("return document.documentElement.scrollWidth <= innerWidth")
+    assert app.js("return document.querySelector('.hljs-attr').textContent") == '"name"'
+    app.drag('"count": 3'); app.note("why 3"); app.click("#composer .save")
+    assert app.draft()["items"][0]["annotation"]["startLine"] == 3
+    assert open(path).read() == data and not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+    path, cli, session = begin("b.yaml", yaml)
+    app = App(900); app.start(session, path); app.x("mousemove", 5, 5); app.shot("34-YAML")
+    assert app.js("return document.querySelectorAll('hr, ul').length") == 0
+    app.close(); cli.terminate(); cli.wait()
+
+
+def test_live_code():
+    """代码也能写完就送：锁住批的那一行，对方改完，手上打的字还在。"""
+    path = os.path.join(WORK, "live.py"); open(path, "w").write(CODE)
+    ai = Agent(path); app = App(); app.start(ai.session, path)
+    app.drag("json.load(f)"); app.note("check errors"); app.x("key", "Return")
+    got = ai.receive(app); assert "[a1] 第 8 行" in got and "check errors" in got, got
+    assert app.js("return [...document.querySelectorAll('.line.locked')].map(l => l.textContent)") == ["        return json.load(f)"]
+    a = app.rect("json.load(f)"); app.x("mousemove", int(a[0]) + 5, int(a[1])); app.x("click", 1); app.x("key", "z"); app.pump(.3)
+    assert "正在处理这一段" in app.js("return document.getElementById('news').textContent")
+    a = app.rect("json.dump"); app.x("mousemove", int(a[0]) + 1, int(a[1])); app.x("click", 1); app.type("AB")
+    open(path, "w").write(CODE.replace("json.load(f)", "json.load(f) or {}")); app.send({"poll": True}); app.pump(.1); app.type("CD"); app.pump(1.3)
+    app.send({"poll": True}); app.pump(.4)
+    want = CODE.replace("json.load(f)", "json.load(f) or {}").replace("json.dump", "ABCDjson.dump")
+    assert open(path).read() == want, open(path).read()
+    ai.reply(("a1", "done", "加了默认值。")); app.pump(.6); app.send({"poll": True}); app.pump(.4)
+    assert app.js("return document.querySelectorAll('.locked').length") == 0
+    assert app.js("return [...document.querySelectorAll('.line')].map(l => l.textContent).join('\\n')") == want
+    app.shot("35-实时批注代码")
+    assert not app.errors, app.errors
+    app.close(); ai.close()
+
+
+def test_big_code():
+    text = "".join("def f%d(a, b):\n    return {'k%d': a + b}  # 说明 %d\n\n" % (i, i, i) for i in range(4000))
+    path, cli, session = begin("big.py", text)
+    began = time.time(); app = App(); app.start(session, path); opened = time.time() - began
+    a = app.rect("return {'k9'"); app.x("mousemove", int(a[0]) + 3, int(a[1])); app.x("click", 1)
+    began = time.time(); app.type("b"); edited = time.time() - began
+    began = time.time(); app.type("cdefghijkl"); burst = time.time() - began
+    app.until(lambda: open(path).read() != text, "存盘")
+    print("%d KB、12000 行代码：打开 %.1f 秒，打一个字 %.2f 秒，连打十个字 %.2f 秒" % (len(text.encode()) // 1024, opened, edited, burst))
+    assert opened < 10 and edited < 1 and not app.errors, app.errors
     app.close(); cli.terminate(); cli.wait()
 
 

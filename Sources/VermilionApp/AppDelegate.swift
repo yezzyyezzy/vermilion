@@ -182,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.message = "打开一份 Markdown 文件，只阅读，不批注"
+        panel.message = "打开一份 Markdown、代码、JSON 或 YAML，只阅读，不批注"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         model.open(url)
         showWindow()
