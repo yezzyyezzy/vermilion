@@ -51,7 +51,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
             switch result {
             case .success(let value): completion?(value as? String)
             case .failure(let error):
-                NSLog("朱批：网页调用 %@ 失败：%@", function, "\(error)")
+                NSLog("Vermilion：网页调用 %@ 失败：%@", function, "\(error)")
                 completion?(nil)
             }
         }
@@ -80,7 +80,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let json = message.body as? String else { return }
         guard let decoded = WebMessage.decode(json) else {
-            NSLog("朱批：丢弃一条看不懂的网页消息")
+            NSLog("Vermilion：丢弃一条看不懂的网页消息")
             return
         }
         onMessage?(decoded)

@@ -23,7 +23,7 @@ session="$(echo "$result" | sed -n 's/^会话：//p' | head -1)"
 # 改法是写死的，和你批了什么无关，只为看窗口怎么跟着变。
 change() { sleep 3; perl -CSDA -Mutf8 -0pi -e "$2" "$1"; echo "已改：$(basename "$1")，$3"; }
 echo
-echo "现在脚本假装 AI 在改文件，看朱批的窗口。"
+echo "现在脚本假装 AI 在改文件，看 Vermilion 的窗口。"
 change "$report" 's/成本大约会下降/成本每月会下降约 390 美元，降幅 21%/' "写出具体数字"
 change "$report" 's/(团队的要求有三条：)/故障集中在每月月初，那几天要出月报。\n\n$1/' "加了一段"
 change "$list" 's/\| 待定 \|/| 值班工程师 |/g' "填上负责人"

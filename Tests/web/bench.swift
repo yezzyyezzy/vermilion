@@ -1,4 +1,4 @@
-// 在 Mac 上用系统的 WebKit 量长文档的速度。不显示窗口，不读写朱批的数据。
+// 在 Mac 上用系统的 WebKit 量长文档的速度。不显示窗口，不读写 Vermilion 的数据。
 //   swiftc -O Tests/web/bench.swift -o /tmp/vermilion-bench
 //   /tmp/vermilion-bench Resources/web samples/示例报告.md 100 1024      # 最后是几个长度，单位 KB
 import AppKit

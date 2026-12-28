@@ -67,7 +67,7 @@ final class SetupModel: ObservableObject {
         let setup = Self.setup()
         do {
             guard try !connecting || !setup.appIsOpen() else {
-                problem = "「应用程序」里的朱批也开着，退出那一份再点一次。"
+                problem = "「应用程序」里的 Vermilion 也开着，退出那一份再点一次。"
                 return
             }
             guard confirm(tools, connecting, try setup.plan(tools)) else { return }
@@ -84,7 +84,7 @@ final class SetupModel: ObservableObject {
             switch result {
             case .success:
                 let names = tools.map(\.command).joined(separator: " 或 ")
-                done = connecting ? "接好了。新开一个 \(names)，输入 /mcp，看到 vermilion 已连接就行。已经开着的会话不受影响，重新打开后才能用朱批。" : "已撤销，新开的会话不会再连朱批。应用和批注记录都还在。"
+                done = connecting ? "接好了。新开一个 \(names)，输入 /mcp，看到 vermilion 已连接就行。已经开着的会话不受影响，重新打开后才能用 Vermilion。" : "已撤销，新开的会话不会再连 Vermilion。应用和批注记录都还在。"
             case .failure(let error): problem = "\(error)"
             }
             update()
@@ -94,10 +94,10 @@ final class SetupModel: ObservableObject {
     private func confirm(_ tools: [CLITool], _ connecting: Bool, _ plan: [String]) -> Bool {
         let names = tools.map(\.name).joined(separator: "和 ")
         let alert = NSAlert()
-        alert.messageText = connecting ? "把朱批接入 \(names)？" : "从 \(names) 撤销朱批？"
+        alert.messageText = connecting ? "把 Vermilion 接入 \(names)？" : "从 \(names) 撤销 Vermilion？"
         alert.informativeText = connecting
-            ? "会改这些地方，只加朱批自己的内容，改配置前先备份：\n\n" + plan.joined(separator: "\n")
-            : "只去掉朱批自己加的登记、许可和技能说明，其他内容不动，改之前先备份。"
+            ? "会改这些地方，只加 Vermilion 自己的内容，改配置前先备份：\n\n" + plan.joined(separator: "\n")
+            : "只去掉 Vermilion 自己加的登记、许可和技能说明，其他内容不动，改之前先备份。"
         alert.addButton(withTitle: connecting ? "接入" : "撤销")
         alert.addButton(withTitle: "取消")
         return alert.runModal() == .alertFirstButtonReturn
@@ -120,7 +120,7 @@ struct SetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("接入以后，它们写完长文档会自己打开朱批请你审，等你批完再接着改。")
+            Text("接入以后，它们写完长文档会自己打开 Vermilion 请你审，等你批完再接着改。")
                 .font(.system(size: 13)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {

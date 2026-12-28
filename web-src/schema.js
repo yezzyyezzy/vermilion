@@ -11,7 +11,7 @@ function aligns(table) {
 }
 const tight = (list) => list.dataset.loose === undefined;
 
-// parseDOM 里带 data- 的写法只认朱批自己复制出来的内容，见 clipboard.js。
+// parseDOM 里带 data- 的写法只认 Vermilion 自己复制出来的内容，见 clipboard.js。
 export const schema = new Schema({
   nodes: {
     doc: { content: "front_matter? block+" },

@@ -822,7 +822,7 @@ def test_copy():
                     "名\t数\t注\na1\tb1\tc1\na2\tb2\tc2\n\nx = 1\n\n终点"), text
     for part in ("<h1", 'href="https://example.com', "border: 1px solid", "[图片：图]", "☑", "<pre"): assert part in html, (part, html)
     for part in ("按住", "mark", "contenteditable", '<a href="#a"', "<img"): assert part not in html, (part, html)
-    # 粘回朱批，格式不丢
+    # 粘回 Vermilion，格式不丢
     app.x("key", "ctrl+v"); app.pump(.2); app.type("z")
     want = COPY.replace(" 和 ![图](a.png)\nsecond line\nthird", " 和 ![图](a.png) second line third").replace("终点", "终点z")
     app.until(lambda: open(path).read() == want, "粘贴后存盘")
@@ -844,7 +844,7 @@ DIAGRAMS = f"""# 流程图
 ```mermaid
 sequenceDiagram
   participant U as 用户
-  participant Z as 朱批
+  participant Z as Vermilion
   U->>Z: 批注
   Z-->>U: 结果
 ```
@@ -891,7 +891,7 @@ def test_diagram():
     before = app.js("return document.querySelector('.picture img').src"); app.click("h1"); app.drag("写初稿"); app.type("draft")
     app.until(lambda: app.js("return document.querySelector('.picture img').src") != before, "重画")
     app.until(lambda: "A[draft]" in open(path).read(), "存盘")
-    # 粘回朱批还是一张图
+    # 粘回 Vermilion 还是一张图
     app.js("document.querySelector('.toggle').click()"); app.click("h1"); app.click(first); copied()
     r = app.rect("终点"); app.x("mousemove", int(r[2]) + 40, int(r[1])); app.x("click", 1); app.x("key", "ctrl+v")
     app.until(lambda: open(path).read().count("A[draft]") == 2 and open(path).read().count("```mermaid") == 4, "粘贴后存盘")
@@ -983,7 +983,7 @@ def test_code():
 
 def test_json_and_yaml():
     """JSON 不重新排版；很长的行折下来，不撑宽页面。"""
-    data = json.dumps({"name": "朱批", "count": 3, "ok": True, "note": None, "list": [1, 2, {"deep": "x" * 300}]}, ensure_ascii=False, indent=2)
+    data = json.dumps({"name": "Vermilion", "count": 3, "ok": True, "note": None, "list": [1, 2, {"deep": "x" * 300}]}, ensure_ascii=False, indent=2)
     yaml = "# 部署\nservice:\n  name: web\n  replicas: 3\n  env:\n    - KEY: value\n    - &a DEBUG: false\n---\nother: |\n  多行\n  文字\n"
     path, cli, session = begin("a.json", data); other = os.path.join(WORK, "b.yaml"); open(other, "w").write(yaml)
     app = App(); app.start(session, path)

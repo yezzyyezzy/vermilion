@@ -13,7 +13,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 cp -R build/Vermilion.app "$stage/"
 ln -s /Applications "$stage/Applications"
-hdiutil create -volname "朱批 Vermilion $version" -srcfolder "$stage" -format UDZO -ov "$dmg"
+hdiutil create -volname "Vermilion $version" -srcfolder "$stage" -format UDZO -ov "$dmg"
 hdiutil verify "$dmg"
 
 echo

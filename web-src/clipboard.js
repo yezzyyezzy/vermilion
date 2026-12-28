@@ -5,8 +5,8 @@ import { schema } from "./schema.js";
 const { nodes } = schema;
 const isList = (node) => node.type === nodes.bullet_list || node.type === nodes.ordered_list;
 
-// 粘贴到别的应用里用的 HTML。朱批自己的显示（划线、改动标记、「按住 ⌘」的提示）不带出去；
-// data- 开头的属性只给朱批自己读，粘回来时不丢信息，见 schema.js 的 parseDOM。
+// 粘贴到别的应用里用的 HTML。Vermilion 自己的显示（划线、改动标记、「按住 ⌘」的提示）不带出去；
+// data- 开头的属性只给 Vermilion 自己读，粘回来时不丢信息，见 schema.js 的 parseDOM。
 
 const MONO = "font-family: Menlo, Consolas, monospace";
 const CELL = "border: 1px solid #bbb; padding: 4px 8px";
@@ -65,7 +65,7 @@ export const clipboardSerializer = new ClipboardSerializer({
   code: () => ["code", { style: MONO }, 0],
 });
 
-/** 只有一段的内容粘回朱批时，把上面去掉的段落标签补回来。 */
+/** 只有一段的内容粘回 Vermilion 时，把上面去掉的段落标签补回来。 */
 export const restoreParagraph = (html) => html.replace(/<span (data-pm-slice=[\s\S]*)<\/span>/, "<p $1</p>");
 
 // ---- 整理选中的内容 ----
