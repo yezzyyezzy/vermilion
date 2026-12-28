@@ -2,14 +2,14 @@
 
 在 Mac 上批注 AI 写的 Markdown、代码、JSON 和 YAML。
 
-Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作业一样划线、写意见，也可以直接改正文，写完一条，它马上在下面回应并改好，你看着文字一处处变，有疑问就接着说。也可以攒几条一起送。几份文件可以分开送、分开通过，直到你都点了「通过」。
+Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文档，朱批自己弹出来。你像批作业一样划线、写意见，也可以直接改正文，写完一条，它马上在下面回应并改好，你看着文字一处处变，有疑问就接着说。也可以攒几条一起送。几份文件可以分开送、分开通过，直到你都点了「通过」。
 
 - **批注不写进文件。** 原文保持干净，批注存在你自己的 Mac 上。
-- **不联网，不用账号，不收集数据。** 文档里的网络图片也要你点了才加载。
+- **不联网，不用账号，不收集数据。** 文档里的网络图片也要你点了才加载。详见[隐私](#隐私)。
 - **一次可以审几份文件。**
 - **代码、JSON、YAML 按行批。** 带行号和颜色，原样显示。写完代码不会自动弹出，跟 AI 说「给我审一下 config.json」就行。
 
-*Vermilion is a native macOS app for reviewing Markdown, code, JSON and YAML written by AI coding agents (Claude Code, AGY). Select text, leave comments or edit directly, and the agent revises while you watch. The interface is in Chinese only for now.*
+*Vermilion is a native macOS app for reviewing Markdown, code, JSON and YAML written by AI coding agents (Claude Code and AGY, the Google Antigravity CLI). Select text, leave comments or edit directly, and the agent revises while you watch. The interface is in Chinese only for now.*
 
 ## 安装
 
@@ -25,11 +25,7 @@ Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作
 
     git pull && bash scripts/install.sh
 
-### 用 DMG 安装
-
-在 Releases 里下载，打开后把 Vermilion 拖进 Applications。
-
-这个应用**没有经过 Apple 公证**，因为公证要加入每年 99 美元的开发者计划。所以第一次打开时系统会拦下来。按 [Apple 的说明](https://support.apple.com/102445)，可以在「系统设置 > 隐私与安全性」里点「仍要打开」。有的 macOS 版本可能不给这个选项，那就从源码安装，不用为此关闭系统的安全设置。
+目前没有现成的安装包。应用没有经过 Apple 公证，在自己的 Mac 上编译就不会被系统拦下。
 
 ## 接入 Claude Code 和 AGY
 
@@ -62,6 +58,19 @@ Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作
 2. 把「应用程序」里的 Vermilion 拖进废纸篓。
 3. 批注记录在 `~/Library/Application Support/Vermilion`，不想要就删掉。
 
+## 隐私
+
+- **应用自己不发送任何内容。** 唯一的联网是你点「加载」时去取那张网络图片。点文档里的链接，会用你的默认浏览器打开。
+- **批注和文档会在本机留一份。** 每次审阅，文档的副本、批注和对话都存在 `~/Library/Application Support/Vermilion`，只有你的账户能读。审完的留 30 天，过后打开朱批时删掉；没审完的一直留着。
+- **会读两个工具的会话标题。** 用来在左侧分组，只读 `~/.claude` 和 `~/.gemini` 里的会话记录，只存在本机。
+- **批注会交给 AI。** 你送出的批注会回到 Claude Code 或 AGY，它们怎么处理文档和批注，按各自的条款。
+
+## 限制
+
+- 只支持 macOS 14 或更新的版本，界面只有中文。
+- 只接了 Claude Code 和 AGY。其他工具可以用 `vermilion review` 或 `vermilion mcp` 自己接，没有测过。
+- 会话标题读的是两个工具的内部文件，它们更新后可能读不到，那时左侧显示项目文件夹的名字，不影响送审。
+
 ## 常见问题
 
 **写完文档没有弹出来。** 输入 `/mcp` 看 vermilion 是否已连接。没有就重新打开命令行工具。AGY 刚启动时可能还没连上，回它一句「继续」。还不行就直接说「用朱批给我审」。
@@ -91,7 +100,7 @@ Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作
     bash scripts/try.sh          # 不用账号，由脚本假装 AI 修改
     bash scripts/try-claude.sh   # 用真的 Claude Code
     bash scripts/try-agy.sh      # 用真的 AGY
-    bash scripts/build-dmg.sh    # 做成 DMG
+    bash scripts/build-dmg.sh    # 做成 DMG，没有公证，别的 Mac 第一次打开会被拦下
 
 测试：
 
