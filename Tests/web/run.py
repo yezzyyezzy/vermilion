@@ -443,7 +443,9 @@ def test_edit_structure():
     # 工具条：标题、列表、链接、目录
     app.drag("para"); app.click("[data-menu=style]"); app.click("[data-block='2']")
     assert app.js("return document.getElementById('style').textContent") == "标题 2"
-    app.click("[data-menu=link]"); app.type("https://e.com/x"); app.shot("12-链接"); app.x("key", "Return"); app.commit()
+    app.click("[data-menu=link]")
+    app.until(lambda: app.js("return document.activeElement.id") == "href", "链接输入框"); app.type("https://e.com/x"); app.shot("12-链接"); app.x("key", "Return")
+    app.until(lambda: app.js("return document.querySelector('#doc a')?.dataset.href") == "https://e.com/x", "加上链接"); app.commit()
     assert read().startswith("## [para](https://e.com/x)\n"), read()
     app.drag("last"); app.click("[data-menu=list]"); app.shot("13-菜单"); app.click("[data-block=ordered_list]"); app.commit()
     assert "\n1. last\n" in read(), read()
@@ -480,6 +482,7 @@ def test_watch_revision():
     def write(text): open(path, "w").write(text); app.send({"poll": True}); app.pump(.4)
     shown = lambda: app.js("return document.getElementById('doc').textContent")
     app.drag("成本大约会下降"); app.note("give numbers"); app.x("key", "Return")
+    app.until(lambda: app.draft()["items"] and not app.draft()["items"][0]["isDraft"], "保存批注")
     app.send({"finish": "changes_requested", "comment": ""}); app.pump(.4)
     assert "give numbers" in cli.communicate(timeout=5)[0]
     assert "客服系统迁移评估" in shown() and app.js("return document.querySelectorAll('.card').length") == 1
@@ -858,7 +861,8 @@ def test_one_megabyte():
     app = App(); began = time.time(); app.start(session, path)
     opened = time.time() - began - .3
     app.drag("成本大约会下降", nth=300); app.note("x"); app.type("y"); began = time.time(); app.type("z"); typed = time.time() - began
-    app.click("#composer .save"); assert app.draft()["items"][0]["annotation"]["startLine"] > 10000
+    app.click("#composer .save"); app.until(lambda: app.draft()["items"] and not app.draft()["items"][0]["isDraft"], "保存批注")
+    assert app.draft()["items"][0]["annotation"]["startLine"] > 10000
     r = app.rect("成本大约会下降", 301); app.x("mousemove", int(r[0]) + 5, int(r[1])); app.x("click", 1); app.type("a")
     began = time.time(); app.type("b"); edited = time.time() - began
     app.until(lambda: "ab" in open(path).read().split("---\n")[-1], "存盘")
