@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 860),
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                    backing: .buffered, defer: false)
-            created.title = "朱批"
+            created.title = "Vermilion"
             created.isReleasedWhenClosed = false
             created.contentMinSize = NSSize(width: 640, height: 420)
             created.contentView = NSHostingView(rootView: RootView(model: model))
@@ -112,15 +112,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return item
         }
 
-        _ = add("朱批", [
-            system("关于朱批", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+        _ = add("Vermilion", [
+            system("关于 Vermilion", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
             .separator(),
             own("接入命令行工具…", #selector(showSetup(_:))),
             .separator(),
-            system("隐藏朱批", #selector(NSApplication.hide(_:)), "h"),
+            system("隐藏 Vermilion", #selector(NSApplication.hide(_:)), "h"),
             system("隐藏其他", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             .separator(),
-            system("退出朱批", #selector(NSApplication.terminate(_:)), "q"),
+            system("退出 Vermilion", #selector(NSApplication.terminate(_:)), "q"),
         ])
         _ = add("文件", [
             own("打开…", #selector(openFile(_:)), "o"),

@@ -1,8 +1,8 @@
-# 朱批 Vermilion
+# Vermilion
 
-在 Mac 上批注 AI 写的 Markdown、代码、JSON 和 YAML。
+在 Mac 上批注 AI 写的 Markdown、代码、JSON 和 YAML。名字的意思是朱红，取自用红笔批阅。
 
-Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文档，朱批自己弹出来。你像批作业一样划线、写意见，也可以直接改正文，写完一条，它马上在下面回应并改好，你看着文字一处处变，有疑问就接着说。也可以攒几条一起送。几份文件可以分开送、分开通过，直到你都点了「通过」。
+Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文档，Vermilion 自己弹出来。你像批作业一样划线、写意见，也可以直接改正文，写完一条，它马上在下面回应并改好，你看着文字一处处变，有疑问就接着说。也可以攒几条一起送。几份文件可以分开送、分开通过，直到你都点了「通过」。
 
 - **批注不写进文件。** 原文保持干净，批注存在你自己的 Mac 上。
 - **不联网，不用账号，不收集数据。** 文档里的网络图片也要你点了才加载。详见[隐私](#隐私)。
@@ -29,14 +29,14 @@ Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文
 
 ## 接入 Claude Code 和 AGY
 
-第一次打开朱批时会显示「接入命令行工具」，平时在菜单「朱批 > 接入命令行工具…」。
+第一次打开 Vermilion 时会显示「接入命令行工具」，平时在菜单「Vermilion > 接入命令行工具…」。
 
 1. 点「接入」，看一眼它要改哪些文件，确认。正在运行的 `claude` 和 `agy` 不用退出。
 2. 新开一个 `claude` 或 `agy`，输入 `/mcp`，看到 vermilion 已连接就行。已经开着的会话要重新打开才能用。
 
-以后让它们写报告、方案这类长文档，写完会自己送审。也可以直接说「用朱批给我审」。
+以后让它们写报告、方案这类长文档，写完会自己送审。也可以直接说「用 Vermilion 给我审」。
 
-它会改的地方，都只加朱批自己的内容，改配置前先备份在旁边：
+它会改的地方，都只加 Vermilion 自己的内容，改配置前先备份在旁边：
 
 | | Claude Code | AGY |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文
 
 ## 卸载
 
-1. 在「接入命令行工具」里点「撤销」。只去掉朱批自己的内容，你之后做的其他改动都保留。
+1. 在「接入命令行工具」里点「撤销」。只去掉 Vermilion 自己的内容，你之后做的其他改动都保留。
 2. 把「应用程序」里的 Vermilion 拖进废纸篓。
 3. 批注记录在 `~/Library/Application Support/Vermilion`，不想要就删掉。
 
@@ -73,11 +73,11 @@ Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文
 
 ## 常见问题
 
-**写完文档没有弹出来。** 输入 `/mcp` 看 vermilion 是否已连接。没有就重新打开命令行工具。AGY 刚启动时可能还没连上，回它一句「继续」。还不行就直接说「用朱批给我审」。
+**写完文档没有弹出来。** 输入 `/mcp` 看 vermilion 是否已连接。没有就重新打开命令行工具。AGY 刚启动时可能还没连上，回它一句「继续」。还不行就直接说「用 Vermilion 给我审」。
 
-**接好以后又显示「需要更新」。** 更新过应用，或者 AGY 保存设置时把朱批的许可换掉了。点一下「更新」就好。
+**接好以后又显示「需要更新」。** 更新过应用，或者 AGY 保存设置时把 Vermilion 的许可换掉了。点一下「更新」就好。
 
-**提示配置文件看不懂。** 里面有注释或多余的逗号。朱批不会去猜，什么都没有改。改成标准的 JSON 后再试。
+**提示配置文件看不懂。** 里面有注释或多余的逗号。Vermilion 不会去猜，什么都没有改。改成标准的 JSON 后再试。
 
 **系统问能不能访问桌面、文稿或下载文件夹。** 文档放在那里时会问，允许才能打开。从源码更新后可能会再问一次。
 
@@ -109,4 +109,4 @@ Claude Code 或 AGY（Google Antigravity 的命令行工具）写完一份长文
 
 ## 许可
 
-朱批用 [MIT 许可](LICENSE)。用到的开源组件和它们的许可在 [Resources/THIRD-PARTY-LICENSES.txt](Resources/THIRD-PARTY-LICENSES.txt)。
+Vermilion 用 [MIT 许可](LICENSE)。用到的开源组件和它们的许可在 [Resources/THIRD-PARTY-LICENSES.txt](Resources/THIRD-PARTY-LICENSES.txt)。

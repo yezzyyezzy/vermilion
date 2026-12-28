@@ -13,7 +13,7 @@ vermilion="$root/build/Vermilion.app/Contents/Helpers/vermilion"
 
 folder="$root/build/试用/agy-$(date +%m%d-%H%M%S)"
 mkdir -p "$folder/.agents"
-git init -q "$folder"        # 自成一个仓库，AGY 不会把朱批的代码当成工作区
+git init -q "$folder"        # 自成一个仓库，AGY 不会把 Vermilion 的代码当成工作区
 cp -R "$root/integrations/agy/skills" "$folder/.agents/skills"
 
 # 启动 AGY 之前，先按它的办法问一遍 vermilion 有哪些工具。没答对就停在这里，不让用户白等一轮。
@@ -43,7 +43,7 @@ print("自检通过：vermilion mcp 能正常应答。")
 PY
 
 # --settings 会不会整组替换 permissions，官方文档没说。所以先读出用户原有的规则，
-# 加上朱批再传进去，免得这次会话丢了用户设的禁止规则。读不懂就不传，由用户在弹窗上点。
+# 加上 Vermilion 再传进去，免得这次会话丢了用户设的禁止规则。读不懂就不传，由用户在弹窗上点。
 settings="$folder/.vermilion-settings.json"
 python3 - "$root/integrations/agy" "$folder" "$vermilion" "$settings" <<'PY'
 import json, os, sys

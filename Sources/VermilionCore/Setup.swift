@@ -8,9 +8,9 @@ public enum CLITool: String, CaseIterable, Sendable {
     public var command: String { rawValue }
 }
 
-/// 把朱批接入 Claude Code 和 AGY，或者撤销。设置页和 `vermilion setup` 共用。
+/// 把 Vermilion 接入 Claude Code 和 AGY，或者撤销。设置页和 `vermilion setup` 共用。
 ///
-/// - 只增删朱批自己的内容，写之前先备份。
+/// - 只增删 Vermilion 自己的内容，写之前先备份。
 /// - 先把要改的文件全部读懂、改好、核对过，再动手写。有一个读不懂就停下，什么都不改。
 /// - 命令行工具开着也能改。每个文件都在写的前一刻重新读，写完再看一遍，见 `change`。
 /// - 配置里写的是 /Applications 里的固定路径，换新版应用时不用重新登记。技能说明是复制出去的，
@@ -90,7 +90,7 @@ public struct Setup {
             let servers = try Config(part.server).value["mcpServers"]
             let hasOld = servers?[Self.oldName].map(isOurs) ?? false
             guard let server = servers?[Self.name] else { return hasOld ? .stale : .off }
-            guard isOurs(server) else { return .unreadable("已经有一个叫 vermilion 的服务，但不是朱批") }
+            guard isOurs(server) else { return .unreadable("已经有一个叫 vermilion 的服务，但不是这个应用登记的") }
             let allowed = try Config(part.settings).rules
             let skill = try? Data(contentsOf: part.skill)
             return !hasOld && server == part.registration && part.rules.allSatisfy(allowed.contains)
@@ -126,7 +126,7 @@ public struct Setup {
 
     // MARK: 正在运行的程序
 
-    /// 要换掉的那份朱批还开着。命令行工具不用退出，它们启动的 `vermilion mcp` 会继续用已经读进内存的旧程序。
+    /// 要换掉的那份 Vermilion 还开着。命令行工具不用退出，它们启动的 `vermilion mcp` 会继续用已经读进内存的旧程序。
     public func appIsOpen() throws -> Bool {
         try needsAppCopy && isRunning(app.path + "/Contents/MacOS/")
     }
@@ -138,7 +138,7 @@ public struct Setup {
     }
 
     private func requireAppClosed() throws {
-        guard try !appIsOpen() else { throw VermilionError.system("「应用程序」里的朱批还开着，退出它再试一次。") }
+        guard try !appIsOpen() else { throw VermilionError.system("「应用程序」里的 Vermilion 还开着，退出它再试一次。") }
     }
 
     // MARK: 接入和撤销
@@ -150,7 +150,7 @@ public struct Setup {
         let edits = parts.flatMap { part in
             [Edit(url: part.server, isLocked: part.isLocked) { config in
                 if let old = config.value["mcpServers"]?[Self.name], !isOurs(old) {
-                    throw VermilionError.system("\(short(part.server)) 里已经有一个叫 vermilion 的服务，但不是朱批，没有改。")
+                    throw VermilionError.system("\(short(part.server)) 里已经有一个叫 vermilion 的服务，但不是这个应用登记的，没有改。")
                 }
                 if let old = config.value["mcpServers"]?[Self.oldName], isOurs(old) { try config.unregister(Self.oldName) }
                 try config.register(Self.name, part.registration)
@@ -262,14 +262,14 @@ public struct Setup {
             .appendingPathComponent(tool == .claude ? "claude-code" : "agy")
         func read(_ name: String) throws -> Data {
             do { return try Data(contentsOf: folder.appendingPathComponent(name)) } catch {
-                throw VermilionError.system("这份朱批不完整，缺少 \(name)。请重新编译。")
+                throw VermilionError.system("这份 Vermilion 不完整，缺少 \(name)。请重新编译。")
             }
         }
         func json(_ name: String) throws -> JSONValue { try JSONText(Array(try read(name))).value }
         let skill = "skills/vermilion-review/SKILL.md"
         let server = try json(tool == .claude ? "mcp.json" : "mcp_config.json")["mcpServers"]?["vermilion"]
         guard let server, case .array(let rules)? = try json("settings.json")["permissions"]?["allow"] else {
-            throw VermilionError.system("这份朱批不完整，登记内容不对。请重新编译。")
+            throw VermilionError.system("这份 Vermilion 不完整，登记内容不对。请重新编译。")
         }
         let (serverFile, settingsFile, skillFile) = tool == .claude
             ? (".claude.json", ".claude/settings.json", ".claude/" + skill)
@@ -399,7 +399,7 @@ public struct Setup {
     /// 两个工具都是在用户改设置、信任文件夹这类时候才写配置，都用改名的办法整份换掉，所以不会读到半个文件，
     /// 要防的只有「它读了旧的，我写了，它又把旧的写回来」和反过来。
     /// - 反过来不会发生：读、改、写在同一刻做完，写之前再比一次。Claude Code 的文件还会先拿到它的锁。
-    /// - 它把旧的写回来：写完过一会儿再看，朱批的内容不在了就重新来，最多三遍。
+    /// - 它把旧的写回来：写完过一会儿再看，Vermilion 的内容不在了就重新来，最多三遍。
     private func change(_ edits: [Edit]) throws -> [String] {
         var done: [String] = []
         for edit in edits { done.append(try save(edit) ?? "不用改 \(short(edit.url))") }
@@ -414,7 +414,7 @@ public struct Setup {
             guard round < 3 else { break }
             for edit in lost { _ = try save(edit) }
         }
-        throw VermilionError.system("命令行工具正在改自己的配置，朱批的内容被它换掉了。过几秒再点一次。")
+        throw VermilionError.system("命令行工具正在改自己的配置，Vermilion 的内容被它换掉了。过几秒再点一次。")
     }
 
     /// 返回 nil 表示已经是想要的样子。
@@ -503,7 +503,7 @@ public struct Setup {
                 try manager.removeItem(at: folder.appendingPathComponent(name))
             }
             guard try manager.contentsOfDirectory(atPath: folder.path).isEmpty else {
-                return ["留下了 \(short(folder))，里面还有不是朱批放的文件"]
+                return ["留下了 \(short(folder))，里面还有不是 Vermilion 放的文件"]
             }
             try manager.removeItem(at: folder)
             return ["已删除 \(short(folder))"]
@@ -530,7 +530,7 @@ public struct Setup {
         let exists = manager.fileExists(atPath: app.path)
         if exists {
             guard identifier(app).contains("io.github.yezzyyezzy.vermilion") else {
-                throw VermilionError.system("\(app.path) 已经存在，但不是朱批，没有动它。")
+                throw VermilionError.system("\(app.path) 已经存在，但不是这个应用，没有动它。")
             }
         }
         return try attempt {
