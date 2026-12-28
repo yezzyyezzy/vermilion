@@ -40,11 +40,14 @@ GRACE = 300       # 批注返回后，最多给 CLI 这么久改文件
 START_LIMIT = 300  # 启动后这么久还没请求审阅就算失败
 DAY = 86400
 STOPPING = threading.Event()   # 按了 Control-C
+# 正式的朱批已经登记在 AGY 的全局配置里，假服务换个名字，免得测试连到真的应用上
+SERVERS = {"claude": "zhupi", "agy": "m0fake"}
 ORIGINAL = "成本大约会下降"
 REPORT = "# 测试报告\n\n## 结论\n\n采用新方案后，%s，具体取决于用量。\n" % ORIGINAL
 PROMPT = (
-    "当前文件夹里的 report.md 已经写好。请调用 MCP 服务 zhupi 提供的工具 request_review "
-    "请我审阅（zhupi 不是命令行程序，不要在终端里找它，全程不需要运行任何命令），"
+    "当前文件夹里的 report.md 已经写好。请调用 MCP 服务 {server} 提供的工具 request_review "
+    "请我审阅（{server} 不是命令行程序，不要在终端里找它，全程不需要运行任何命令，"
+    "也不要改用别的审阅服务或技能），"
     "path 传绝对路径 {path}。它会一直等到我批完，可能要几十分钟，等待期间不要改文件、"
     "不要重复请求、不要猜结果。拿到批注后，重新读取文件，按批注直接改好 report.md，"
     "然后再次调用 request_review，带上 previous_session_id，并在 replies 里回应每条批注。"
@@ -317,10 +320,12 @@ def command(cli, folder, server):
     # 完整说明直接交给模型。本测试用不到终端命令，所以直接拒绝，免得停在许可弹窗上。
     os.makedirs(os.path.join(folder, ".agents"))
     write_json(os.path.join(folder, ".agents", "mcp_config.json"),
-               {"mcpServers": {"zhupi": dict(
+               {"mcpServers": {SERVERS["agy"]: dict(
                    server, timeoutSeconds=DAY,
                    tools={"request_review": {"eager": True}, "get_review": {"eager": True}})}})
-    settings = {"permissions": {"allow": ["mcp(zhupi/*)"], "deny": ["command(*)"]}}
+    settings = {"permissions": {
+        "allow": ["mcp(m0fake/*)"],
+        "deny": ["command(*)", "mcp(vermilion/*)", "mcp(zhupi/*)"]}}
     return ["agy", "--settings", json.dumps(settings), "--mode", "accept-edits",
             "--prompt-interactive", "这是一次自动测试。先只回复「准备好了」，不要调用任何工具。"]
 
@@ -439,9 +444,13 @@ class Run:
         events = read_events(self.events_path)
         listed = [e for e in events if e.get("method") == "tools/list"]
         settle = 3 if self.cli == "claude" else 15   # AGY 还要答完开场白
-        if not listed or time.time() - listed[0]["t"] < settle or self.blocked(recent):
+        started = find(events, "client")
+        # 工具清单可能有缓存、不再来问，所以连上 40 秒后也算就绪
+        ready = (listed and time.time() - listed[0]["t"] >= settle) or (
+            started and time.time() - started["t"] >= 40)
+        if not ready or self.blocked(recent):
             return
-        prompt = PROMPT.format(path=os.path.join(self.folder, "report.md"))
+        prompt = PROMPT.format(server=SERVERS[self.cli], path=os.path.join(self.folder, "report.md"))
         os.write(master, b"\x1b[200~" + prompt.encode() + b"\x1b[201~")
         time.sleep(1)
         os.write(master, b"\r")
