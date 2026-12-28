@@ -60,7 +60,8 @@ public final class Review {
 
     /// 写不进原文件的正文另存到会话文件夹，一个字都不丢。返回保存的位置。
     public func keepUnsaved(_ markdown: String, now: Date = Date()) throws -> String {
-        let url = session.directory.appendingPathComponent("unsaved-\(Int(now.timeIntervalSince1970)).md")
+        let type = (session.request.files[file].path as NSString).pathExtension
+        let url = session.directory.appendingPathComponent("unsaved-\(Int(now.timeIntervalSince1970)).\(type.isEmpty ? "txt" : type)")
         try JSONFile.writeData(Data(markdown.utf8), to: url)
         return url.path
     }

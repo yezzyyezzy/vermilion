@@ -16,6 +16,31 @@ import Testing
         #expect(restore("a\nb", "a") == "a\nb")
     }
 
+    @Test func unsavedCopyKeepsTheFileType() throws {
+        let box = try Sandbox()
+        for (name, type) in [("a.json", "json"), ("b.md", "md"), ("Makefile", "txt")] {
+            let session = try box.store.open(path: try box.write(name, "x"), client: "test")
+            let kept = try Review(session: session, store: box.store).keepUnsaved("改过")
+            #expect(kept.hasSuffix(".\(type)"))
+            #expect(try String(contentsOfFile: kept, encoding: .utf8) == "改过")
+        }
+    }
+
+    /// 按行看的文件：空行也是一块，行号精确。
+    @Test func linesOfCode() throws {
+        let source = "a\n\n  b\nc\n"
+        var at = 0
+        let blocks = source.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { index, line in
+            defer { at += line.utf16.count + 1 }
+            return TextBlock(start: at, end: at + line.utf16.count, startLine: index + 1, endLine: index + 1)
+        }
+        let page = try #require(RenderedText(text: source, blocks: blocks, source: source))
+        #expect(page.lines(for: 0..<1) == 1...1)
+        #expect(page.lines(for: 0..<8) == 1...4)
+        #expect(page.lines(for: 5..<6) == 3...3)
+        #expect(page.lines(for: 2..<2) == nil)
+    }
+
     @Test func savesAndRefusesToOverwrite() throws {
         let box = try Sandbox()
         let path = try box.write("a.md", "一\r\n二\r\n")
