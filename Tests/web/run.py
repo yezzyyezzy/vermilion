@@ -500,6 +500,12 @@ def test_watch_revision():
     assert app.js("return document.querySelectorAll('.changed').length") == 3
     assert app.js("return document.querySelector('.card .done').textContent") == "原文已改"
     app.shot("32-改动标记")
+    # 改动的竖线都在正文最左边，列表和引用里也一样
+    text = read(); write(text + "\n- 甲\n  1. 乙\n\n- [ ] 丙\n\n> - 丁\n")
+    bars = app.js("""const left = document.getElementById('doc').getBoundingClientRect().left;
+        return [...document.querySelectorAll('li .changed')].map(e => Math.round(e.getBoundingClientRect().left + parseFloat(getComputedStyle(e, '::after').left) - left))""")
+    assert bars == [-12] * 4, bars
+    write(text)
     app.js("scrollTo(0, 0)"); app.pump(.2)
     write(read().replace("一次迁完", "一次全部迁完"))
     app.click("#news"); app.pump(2)
