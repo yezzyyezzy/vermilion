@@ -908,7 +908,8 @@ def test_one_megabyte():
     app.drag("成本大约会下降", nth=300); app.note("x"); app.type("y"); began = time.time(); app.type("z"); typed = time.time() - began
     app.click("#composer .save"); app.until(lambda: app.draft()["items"] and not app.draft()["items"][0]["isDraft"], "保存批注")
     assert app.draft()["items"][0]["annotation"]["startLine"] > 10000
-    r = app.rect("成本大约会下降", 301); app.x("mousemove", int(r[0]) + 5, int(r[1])); app.x("click", 1); app.type("a")
+    r = app.rect("成本大约会下降", 301); app.x("mousemove", int(r[0]) + 5, int(r[1])); app.x("click", 1)
+    app.until(lambda: app.js("return document.activeElement.matches('.ProseMirror') && getSelection().anchorNode.parentElement.closest('p')?.textContent.startsWith('第301组')"), "光标放好"); app.type("a")
     began = time.time(); app.type("b"); edited = time.time() - began
     app.until(lambda: "ab" in open(path).read().split("---\n")[-1], "存盘")
     # 点完成，看着对方改：只算重新排版的时间
