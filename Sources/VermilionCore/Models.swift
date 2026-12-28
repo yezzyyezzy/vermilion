@@ -85,12 +85,14 @@ public struct SessionRequest: Codable, Equatable, Sendable {
     public var replies: [Reply]
     /// 对方能一条一条地收批注。终端里的 vermilion review 只能等结论。
     public var live: Bool
+    /// 来自命令行工具的哪个会话。旧的会话里没有这一项。
+    public var origin: Origin?
     public var createdAt: Date
 
     public var paths: [String] { files.map(\.path) }
 
     public init(sessionId: String, files: [FileReference], client: String,
-                note: String?, previousSessionId: String?, replies: [Reply], live: Bool = false, createdAt: Date) {
+                note: String?, previousSessionId: String?, replies: [Reply], live: Bool = false, origin: Origin? = nil, createdAt: Date) {
         self.sessionId = sessionId
         self.files = files
         self.client = client
@@ -98,11 +100,12 @@ public struct SessionRequest: Codable, Equatable, Sendable {
         self.previousSessionId = previousSessionId
         self.replies = replies
         self.live = live
+        self.origin = origin
         self.createdAt = createdAt
     }
 
     private enum Keys: String, CodingKey {
-        case schemaVersion, sessionId, files, client, note, previousSessionId, replies, live, createdAt
+        case schemaVersion, sessionId, files, client, note, previousSessionId, replies, live, origin, createdAt
         case path, contentHash   // 第 1 版只有一个文件，写在最外层
     }
 
@@ -119,6 +122,7 @@ public struct SessionRequest: Codable, Equatable, Sendable {
         previousSessionId = try c.decodeIfPresent(String.self, forKey: .previousSessionId)
         replies = try c.decode([Reply].self, forKey: .replies)
         live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? false
+        origin = try c.decodeIfPresent(Origin.self, forKey: .origin)
         createdAt = try c.decode(Date.self, forKey: .createdAt)
     }
 
@@ -133,6 +137,7 @@ public struct SessionRequest: Codable, Equatable, Sendable {
         try c.encode(previousSessionId, forKey: .previousSessionId)
         try c.encode(replies, forKey: .replies)
         try c.encode(live, forKey: .live)
+        try c.encode(origin, forKey: .origin)
         try c.encode(createdAt, forKey: .createdAt)
     }
 }

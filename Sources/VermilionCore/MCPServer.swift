@@ -24,6 +24,7 @@ public final class MCPServer: @unchecked Sendable {
     private let store: SessionStore
     private let openSession: (Session) throws -> Void
     private let write: (Data) -> Void
+    private let origin: (String, [String: Any]) -> Origin?
     private let lock = NSLock()                             // 保护输出和下面几个字段
     private var running: [String: Cancellation] = [:]       // 请求 ID -> 取消标记
     private var legacyClient: String?
@@ -31,9 +32,11 @@ public final class MCPServer: @unchecked Sendable {
     private var isServing = false
     private var turns: [String: Int] = [:]                  // 会话 ID -> 第几次等待。只有最新的那次能取批注
 
-    /// openSession 负责把会话显示到应用里；write 每次收到完整的一行。
-    public init(store: SessionStore, openSession: @escaping (Session) throws -> Void, write: @escaping (Data) -> Void) {
+    /// openSession 负责把会话显示到应用里；write 每次收到完整的一行；origin 按客户端名称和这次调用的 _meta 查它是哪个会话。
+    public init(store: SessionStore, origin: @escaping (String, [String: Any]) -> Origin? = { _, _ in nil },
+                openSession: @escaping (Session) throws -> Void, write: @escaping (Data) -> Void) {
         self.store = store
+        self.origin = origin
         self.openSession = openSession
         self.write = write
     }
@@ -172,8 +175,8 @@ public final class MCPServer: @unchecked Sendable {
             do {
                 switch params["name"] as? String {
                 case "request_review":
-                    return try requestReview(arguments, client: client ?? fallback ?? "MCP", cancellation).map(text)
-                case "reply_and_wait": return try replyAndWait(arguments, cancellation).map(text)
+                    return try requestReview(arguments, client: client ?? fallback ?? "MCP", meta, cancellation).map(text)
+                case "reply_and_wait": return try replyAndWait(arguments, meta, cancellation).map(text)
                 case "get_review": return text(try getReview(arguments))
                 default: throw RPCError(code: -32602, message: "Unknown tool: \(params["name"] ?? "")")
                 }
@@ -191,15 +194,18 @@ public final class MCPServer: @unchecked Sendable {
 
     // MARK: 工具
 
-    private func requestReview(_ arguments: [String: Any], client: String, _ cancellation: Cancellation) throws -> String? {
+    private func requestReview(_ arguments: [String: Any], client: String, _ meta: [String: Any],
+                               _ cancellation: Cancellation) throws -> String? {
         var previous = try string("previous_session_id", arguments), replies = try replies(arguments)
         // 审阅还没结束就又来请求，等于回应后接着等。
         if let id = previous, let current = try? store.session(id: id), current.request.live, !store.isFinished(current) {
             try store.record(replies, for: current)
             (previous, replies) = (nil, [])
         }
+        let origin = origin(client, meta)
         let session = try store.open(paths: try paths(arguments), client: client, note: try string("note", arguments),
-                                     previousSessionId: previous, replies: replies, live: true)
+                                     previousSessionId: previous, replies: replies, live: true, origin: origin)
+        if let origin, origin.title == nil { lookAgain(session, client, meta) }
         stopServing { $0.id == session.request.previousSessionId || !Set($0.request.paths).isDisjoint(with: session.request.paths) }
         try store.heartbeat(session, waiting: true)
         do { try openSession(session) } catch {
@@ -209,10 +215,24 @@ public final class MCPServer: @unchecked Sendable {
         return try wait(session, includesStale: true, cancellation)
     }
 
-    private func replyAndWait(_ arguments: [String: Any], _ cancellation: Cancellation) throws -> String? {
+    /// 标题是对方在第一轮里另外起的，一上来就送审时可能还没写好，过一会儿再看几次。
+    private func lookAgain(_ session: Session, _ client: String, _ meta: [String: Any]) {
+        Thread { [weak self] in
+            for seconds in [5, 15, 40] as [UInt32] {
+                sleep(seconds)
+                guard let self, !self.store.isFinished(session) else { return }
+                guard let origin = self.origin(client, meta), origin.title != nil else { continue }
+                try? self.store.update(origin, for: session)
+                return
+            }
+        }.start()
+    }
+
+    private func replyAndWait(_ arguments: [String: Any], _ meta: [String: Any], _ cancellation: Cancellation) throws -> String? {
         guard let id = try string("session_id", arguments) else { throw VermilionError.system("缺少参数 session_id") }
         let session = try store.session(id: id)
         try store.record(try replies(arguments), for: session)
+        if let origin = origin(session.request.client, meta) { try? store.update(origin, for: session) }
         stopServing { $0.id == session.id }
         return try wait(session, includesStale: false, cancellation)
     }

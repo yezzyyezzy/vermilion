@@ -9,9 +9,15 @@ struct QueueEntry: Identifiable, Equatable {
     let name: String
     let detail: String
     let isChanged: Bool
-    /// 一次审阅的第一行，前面留出间隔。
-    var isFirst: Bool { file == 0 }
     var id: String { "\(session)#\(file)" }
+}
+
+/// 左侧的一组：命令行工具里同一个会话送来的文件。
+struct QueueGroup: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let detail: String
+    let entries: [QueueEntry]
 }
 
 /// 正文宽度。rawValue 会存进偏好设置，也传给网页，各是多宽写在 theme.css 里。
@@ -32,7 +38,8 @@ enum PageWidth: String, CaseIterable, Identifiable {
 // 只装 Command Line Tools 的机器编译不了，所以界面代码里不用 @State。
 @MainActor
 final class AppModel: ObservableObject {
-    @Published private(set) var queue: [QueueEntry] = []
+    @Published private(set) var groups: [QueueGroup] = []
+    var queue: [QueueEntry] { groups.flatMap(\.entries) }
     @Published private(set) var currentID: String?          // 左侧那一行的 ID，或只阅读时的文件路径
     @Published private(set) var title = ""
     @Published private(set) var status = ""
@@ -213,17 +220,20 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshQueue() {
-        let entries = reviews.refresh(current: review).flatMap { open -> [QueueEntry] in
-            let paths = open.session.request.paths, names = paths.map(\.lastPathComponent)
-            return open.documents.indices.map { file in
-                // 几份文件重名时，带上所在文件夹。
-                let name = names.filter { $0 == names[file] }.count > 1
-                    ? paths[file].split(separator: "/").suffix(2).joined(separator: "/") : names[file]
-                return QueueEntry(session: open.session.id, file: file, name: name,
-                                  detail: open.fileStatus(file), isChanged: open.changed.contains(file))
+        let groups = Conversation.group(reviews.refresh(current: review)).map { conversation -> QueueGroup in
+            let entries = conversation.reviews.flatMap { open -> [QueueEntry] in
+                let paths = open.session.request.paths, names = paths.map(\.lastPathComponent)
+                return open.documents.indices.map { file in
+                    // 几份文件重名时，带上所在文件夹。
+                    let name = names.filter { $0 == names[file] }.count > 1
+                        ? paths[file].split(separator: "/").suffix(2).joined(separator: "/") : names[file]
+                    return QueueEntry(session: open.session.id, file: file, name: name,
+                                      detail: open.fileStatus(file), isChanged: open.changed.contains(file))
+                }
             }
+            return QueueGroup(id: conversation.id, title: conversation.title, detail: conversation.detail, entries: entries)
         }
-        if entries != queue { queue = entries }
+        if groups != self.groups { self.groups = groups }
     }
 
     private func updateStatus() {

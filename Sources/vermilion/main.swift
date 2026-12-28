@@ -105,7 +105,8 @@ func review(_ arguments: [String]) throws {
     let store = SessionStore.standard()
     let session = try store.open(paths: files, client: "vermilion", note: options["--note"],
                                  previousSessionId: options["--previous"],
-                                 replies: options["--replies"].map(loadReplies) ?? [])
+                                 replies: options["--replies"].map(loadReplies) ?? [],
+                                 origin: OriginFinder().find(client: "vermilion"))
     // 先写心跳再打开应用，应用一出来就知道有人在等。
     try store.heartbeat(session, waiting: true)
     do { try openInApp(SessionLink.url(sessionID: session.id).absoluteString) } catch {
@@ -125,7 +126,7 @@ func review(_ arguments: [String]) throws {
 
 func mcp() {
     signal(SIGPIPE, SIG_IGN)
-    let server = MCPServer(store: .standard(),
+    let server = MCPServer(store: .standard(), origin: { OriginFinder().find(client: $0, meta: $1) },
                            openSession: { try openInApp(SessionLink.url(sessionID: $0.id).absoluteString) },
                            write: { try? FileHandle.standardOutput.write(contentsOf: $0) })
     // readLine 会一直卡在读上，所以信号另找线程处理：写好「已断开」再退出。
