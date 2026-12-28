@@ -14,6 +14,10 @@ public final class OpenReview {
     public private(set) var changed: Set<Int> = []
     public private(set) var isUnlocked = false
 
+    /// 实时送出的批注和回应。
+    public let live: LiveReview
+    public var isLive: Bool { session.request.live }
+
     private let store: SessionStore
     private var finishedAt: Date?
     private var lastChange: (at: Date, file: Int)?
@@ -22,6 +26,7 @@ public final class OpenReview {
     public init(session: Session, store: SessionStore, showing path: String? = nil) {
         self.session = session
         self.store = store
+        live = LiveReview(session: session, store: store)
         if let result = store.result(session) {
             phase = OpenReview.phase(after: result.outcome)
             finishedAt = result.completedAt
@@ -67,6 +72,49 @@ public final class OpenReview {
         lastChange = (now, file)
     }
 
+    // MARK: 实时
+
+    /// 写完一条就送，还是攒着等用户点「送出」。
+    public var sendsImmediately = true
+
+    /// 处理当前文件的网页消息。实时审阅走这里，批注和正文的变化才会送给对方。
+    public func handle(_ message: WebMessage) throws -> WebCall? {
+        guard isLive, phase == .reviewing else { return try current.handle(message) }
+        switch message {
+        case .remove(let id) where live.isSent(id):
+            guard try live.withdraw(id) else { throw VermilionError.system("对方已经收到这条批注，收不回来了，可以接着往下说") }
+        case .save(_, let id?, _, _, _, _, _) where live.isSent(id):
+            throw VermilionError.system("这条批注已经送出，要补充就接着往下说")
+        default: break
+        }
+        let call = try current.handle(message)
+        if case .edited = message { try live.noteUserEdit() }
+        try live.moved(current.review?.items.map(\.annotation) ?? [])
+        if sendsImmediately, case .save(_, _, _, _, _, _, false) = message { try sendHeld() }
+        return call
+    }
+
+    /// 写好、还没送出的批注。
+    public var held: [DraftItem] { items.filter { !$0.isDraft && !live.isSent($0.annotation.id) } }
+
+    /// 把写好的都送出去。「写完就送」每存一条就调用，「攒着一起送」由用户点。
+    public func sendHeld(overall: String = "", now: Date = Date()) throws {
+        guard isLive, phase == .reviewing else { return }
+        let ready = documents.enumerated().flatMap { file, document in
+            (document.review?.items ?? []).filter { !$0.isDraft }.map { (file: file, annotation: $0.annotation) }
+        }
+        try live.send(ready, overall: overall, now: now)
+    }
+
+    public func followUp(_ id: String, _ text: String, now: Date = Date()) throws {
+        guard isLive, phase == .reviewing else { return }
+        try live.followUp(id, text, now: now)
+    }
+
+    /// 返回 true 表示有新的回应或状态变了。
+    @discardableResult
+    public func refreshReplies() -> Bool { isLive && live.refresh() }
+
     // MARK: 结论
 
     @discardableResult
@@ -101,6 +149,7 @@ public final class OpenReview {
         let waiter = store.waiter(session)
         switch phase {
         case .reviewing:
+            if isLive, waiter?.isServing(now: now) == true { return liveStatus(name, waiter, now) }
             guard waiter?.isConnected(now: now) == true else { return "\(name) 已断开，批注会保留" }
             return "\(name) 在等你" + (session.request.note.map { " · \($0)" } ?? "")
         case .approved: return "已通过"
@@ -127,6 +176,18 @@ public final class OpenReview {
             return "\(name) 有 \(Int(quiet / 60)) 分钟没改动了，可能已经改完，或在终端等你"
         }
         return recent.map { "\(name) 正在修改 · \($0)" } ?? "批注已送回，\(name) 正在处理"
+    }
+
+    /// 对方取走了批注，还没有回来等下一条。
+    private func liveStatus(_ name: String, _ waiter: Waiter?, _ now: Date) -> String {
+        let working = live.states.filter { $0 == .working }.count
+        guard working > 0 else {
+            // 回应和接着等是同一次调用，所以都回应了却没在等，就是停下了。
+            return "\(name) 没有在等了，去终端对它说一声「继续」，批注会保留"
+        }
+        let since = live.lastDelivery.map { now.timeIntervalSince($0) } ?? 0
+        if since >= 180 { return "\(name) 处理了 \(Int(since / 60)) 分钟还没回应，可能在终端等你" }
+        return "\(name) 正在处理 \(working) 条批注"
     }
 
     private static func ago(_ seconds: TimeInterval) -> String {

@@ -33,6 +33,8 @@ public final class DocumentController {
         return lastGeneration
     }
     private var loaded: (file: MarkdownFile, generation: Int)?
+    /// 重新加载之前的那份。用户在它上面打的字可能晚一步才到，合并时要用。
+    private var superseded: (file: MarkdownFile, generation: Int)?
     private var renderedGeneration: Int?
     private var stamp: String?
     private var version = 0
@@ -62,7 +64,12 @@ public final class DocumentController {
         let file = try MarkdownFile.load(path)
         stamp = now
         if !force, loaded?.file.contentHash == file.contentHash { return nil }
+        return try show(file)
+    }
+
+    private func show(_ file: MarkdownFile) throws -> WebCall {
         let generation = DocumentController.nextGeneration()
+        superseded = loaded
         loaded = (file, generation)
 
         struct Payload: Encodable { let docId: String, generation: Int, mode: DocumentMode, markdown: String, baseline: String? }
@@ -85,8 +92,12 @@ public final class DocumentController {
         case .edited(let generation, let version, let markdown, let text, let blocks, let headings, let positions):
             guard let review, mode == .review || mode == .edit, let file = loaded?.file else { return nil }
             do {
-                // 文件已经重新加载过，这份改动是在旧内容上做的。
-                guard generation == loaded?.generation else { throw VermilionError.changedOnDisk(path) }
+                if generation != loaded?.generation || !MarkdownFile.isCurrent(file) {
+                    // 对方同时改了这份文件。两边改的地方不挨着就都留下，网页按合并后的内容重新排版。
+                    let merged = try merge(markdown, generation: generation)
+                    review.markEdited()
+                    return try show(merged)
+                }
                 let saved = try MarkdownFile.save(markdown, to: path, expectedHash: file.contentHash)
                 loaded = (saved, generation)
                 stamp = MarkdownFile.stamp(path)
@@ -119,6 +130,18 @@ public final class DocumentController {
             return nil
         }
         return try items()
+    }
+
+    private func merge(_ mine: String, generation: Int) throws -> MarkdownFile {
+        let base = [loaded, superseded].compactMap { $0 }.first { $0.generation == generation }?.file
+        let theirs = try MarkdownFile.load(path)
+        guard let base, let text = Merge.lines(base: base.text, mine: mine, theirs: theirs.text) else {
+            throw VermilionError.changedOnDisk(path)
+        }
+        guard text != theirs.text else { return theirs }
+        let saved = try MarkdownFile.save(text, to: path, expectedHash: theirs.contentHash)
+        stamp = MarkdownFile.stamp(path)
+        return saved
     }
 
     /// 把批注和回应交给网页显示。还没排好版时返回 nil。

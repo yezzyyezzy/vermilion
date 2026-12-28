@@ -31,7 +31,7 @@ try:
     out, err = done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
     replies = {r.get("id"): r.get("result") or {} for r in map(json.loads, out.splitlines())}
     names = {tool["name"] for tool in replies.get(2, {}).get("tools", [])}
-    problem = None if names >= {"request_review", "get_review"} else "没有列出两个审阅工具"
+    problem = None if names >= {"request_review", "reply_and_wait", "get_review"} else "没有列出三个审阅工具"
 except subprocess.TimeoutExpired:
     problem = "10 秒内没有应答完"
 except (OSError, ValueError, AttributeError) as error:

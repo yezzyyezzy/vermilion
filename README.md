@@ -44,7 +44,7 @@ Claude Code 或 AGY 写完一份长文档，朱批自己弹出来。你像批作
 | | Claude Code | AGY |
 | --- | --- | --- |
 | 登记服务 | `~/.claude.json` | `~/.gemini/config/mcp_config.json` |
-| 允许调用两个工具 | `~/.claude/settings.json` | `~/.gemini/antigravity-cli/settings.json` |
+| 允许调用三个工具 | `~/.claude/settings.json` | `~/.gemini/antigravity-cli/settings.json` |
 | 技能说明 | `~/.claude/skills/vermilion-review/` | `~/.gemini/config/skills/vermilion-review/` |
 
 喜欢终端的话，`/Applications/Vermilion.app/Contents/Helpers/vermilion setup connect` 做同样的事。
