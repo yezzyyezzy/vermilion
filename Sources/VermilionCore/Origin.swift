@@ -166,6 +166,13 @@ public struct Conversation {
         for index in groups.indices where labels.filter({ $0 == labels[index] }).count > 1 && !labels[index][1].hasSuffix("送审") {
             groups[index].detail += " · \(time(groups[index].reviews[0].session.request.createdAt, now, calendar))"
         }
+        // 同一分钟送来的，再编个号。
+        var seen: [[String]: Int] = [:]
+        for index in groups.indices {
+            let label = [groups[index].title, groups[index].detail]
+            seen[label, default: 0] += 1
+            if let count = seen[label], count > 1 { groups[index].detail += "（\(count)）" }
+        }
         return groups
     }
 

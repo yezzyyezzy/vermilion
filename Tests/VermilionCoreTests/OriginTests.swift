@@ -82,12 +82,14 @@ struct OriginTests {
             try open("c.md", "claude-code", Origin(conversationId: old, folder: "/w/zhupi", title: "选数据库"), minutes: 2),
             try open("d.md", "claude-code", Origin(conversationId: new, folder: "/w/zhupi", title: "选数据库"), minutes: 3),
             try open("旧/e.md", "vermilion", nil, minutes: 4),
+            try open("旧/f.md", "vermilion", nil, minutes: 4.5),
         ]
         #expect(groups(reviews, now: day) == [
             ["选数据库", "Claude Code · zhupi · 9:05", "a.md", "c.md"],
             ["报告", "AGY · 9:06 送审", "b.md"],
             ["选数据库", "Claude Code · zhupi · 9:08", "d.md"],
             ["旧", "终端 · 9:09 送审", "e.md"],
+            ["旧", "终端 · 9:09 送审（2）", "f.md"],
         ])
         #expect(groups([reviews[1]], now: day.addingTimeInterval(86400)) == [["报告", "AGY · 12月28日 9:06 送审", "b.md"]])
     }
