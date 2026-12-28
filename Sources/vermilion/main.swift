@@ -10,7 +10,7 @@ let usage = """
   vermilion setup [status | connect | disconnect] [claude | agy]
   vermilion setup app
 
-review  打开朱批请用户审阅，一直等到有结论。可以写几份文件，一起审
+review  打开 Vermilion 请用户审阅，一直等到有结论。可以写几份文件，一起审
 result  立即取回某次审阅的结果
 open    只打开阅读，不等待
 mcp     作为 MCP 服务运行，由 Claude Code 等工具启动，不用手动运行
@@ -76,9 +76,9 @@ func openInApp(_ target: String) throws {
         process.arguments = ["-b", "io.github.yezzyyezzy.vermilion", target]
     }
     process.standardOutput = FileHandle.standardError
-    do { try process.run() } catch { throw VermilionError.system("打不开朱批：\(error.localizedDescription)") }
+    do { try process.run() } catch { throw VermilionError.system("打不开 Vermilion：\(error.localizedDescription)") }
     process.waitUntilExit()
-    guard process.terminationStatus == 0 else { throw VermilionError.system("打不开朱批，open 的退出码是 \(process.terminationStatus)") }
+    guard process.terminationStatus == 0 else { throw VermilionError.system("打不开 Vermilion，open 的退出码是 \(process.terminationStatus)") }
 }
 
 func loadReplies(_ path: String) throws -> [Reply] {
@@ -113,7 +113,7 @@ func review(_ arguments: [String]) throws {
         try? store.heartbeat(session, waiting: false)
         throw error
     }
-    FileHandle.standardError.write(Data("已打开朱批，等你批完。按 Control-C 停止等待，批注会保留。\n".utf8))
+    FileHandle.standardError.write(Data("已打开 Vermilion，等你批完。按 Control-C 停止等待，批注会保留。\n".utf8))
 
     switch try ReviewWait.run(session, store: store, timeout: timeout, isCancelled: { interrupted != 0 }) {
     case .finished(let result): try output(result, session, json: options["--json"] != nil)
@@ -186,10 +186,10 @@ func setup(_ arguments: [String]) throws {
         return
     }
     let connecting = action != "disconnect"
-    // 命令行工具不用退出。只有要换掉的那份朱批开着时才等。
+    // 命令行工具不用退出。只有要换掉的那份 Vermilion 开着时才等。
     while try connecting && setup.appIsOpen() {
-        guard isatty(STDIN_FILENO) != 0 else { fail("「应用程序」里的朱批还开着，退出它再运行一次。", code: 1) }
-        print("「应用程序」里的朱批还开着。退出它以后按回车继续，不想继续就按 Control-C：", terminator: "")
+        guard isatty(STDIN_FILENO) != 0 else { fail("「应用程序」里的 Vermilion 还开着，退出它再运行一次。", code: 1) }
+        print("「应用程序」里的 Vermilion 还开着。退出它以后按回车继续，不想继续就按 Control-C：", terminator: "")
         fflush(stdout)
         guard readLine() != nil else { fail("已取消，什么都没改。", code: 130) }
     }
@@ -200,7 +200,7 @@ func setup(_ arguments: [String]) throws {
     for line in try connecting ? setup.connect(tools) : setup.disconnect(tools) { print("  " + line) }
     if connecting {
         print("\n接好了。新开一个 \(tools.map(\.command).joined(separator: " 或 "))，输入 /mcp，看到 vermilion 已连接就行。")
-        print("已经开着的会话不受影响，重新打开后才能用朱批。")
+        print("已经开着的会话不受影响，重新打开后才能用 Vermilion。")
     } else {
         print("\n已撤销。应用还在 \(setup.app.path)，不想要就拖进废纸篓。")
         print("批注记录还在 ~/Library/Application Support/Vermilion，要不要删由你决定。")

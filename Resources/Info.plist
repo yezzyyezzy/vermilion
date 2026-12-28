@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>io.github.yezzyyezzy.vermilion</string>
-  <key>CFBundleName</key><string>朱批</string>
-  <key>CFBundleDisplayName</key><string>朱批</string>
+  <key>CFBundleName</key><string>Vermilion</string>
+  <key>CFBundleDisplayName</key><string>Vermilion</string>
   <key>CFBundleExecutable</key><string>Vermilion</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>

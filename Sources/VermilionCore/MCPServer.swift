@@ -348,7 +348,7 @@ public final class MCPServer: @unchecked Sendable {
             [
                 "name": "request_review",
                 "description": """
-                在朱批应用里打开文件，请用户审阅。Markdown 会排好版，代码、JSON、YAML 等按行显示。会一直等，可能要几十分钟，用户送出批注就返回。\
+                在 Vermilion 应用里打开文件，请用户审阅。Markdown 会排好版，代码、JSON、YAML 等按行显示。会一直等，可能要几十分钟，用户送出批注就返回。\
                 一次交付几份文件时，把它们放进同一次请求。\
                 等待期间不要修改这些文件，不要重复请求，也不要猜测结果。\
                 返回「新批注」时，处理完调用 reply_and_wait 回应并接着等，直到返回「审阅结束」。\
