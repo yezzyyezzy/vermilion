@@ -1,6 +1,6 @@
 import Foundation
 
-public let currentSchemaVersion = 2
+public let currentSchemaVersion = 3
 
 public enum VermilionError: Error, Equatable, CustomStringConvertible {
     case fileNotFound(String)
@@ -83,23 +83,26 @@ public struct SessionRequest: Codable, Equatable, Sendable {
     public var note: String?
     public var previousSessionId: String?
     public var replies: [Reply]
+    /// 对方能一条一条地收批注。终端里的 vermilion review 只能等结论。
+    public var live: Bool
     public var createdAt: Date
 
     public var paths: [String] { files.map(\.path) }
 
     public init(sessionId: String, files: [FileReference], client: String,
-                note: String?, previousSessionId: String?, replies: [Reply], createdAt: Date) {
+                note: String?, previousSessionId: String?, replies: [Reply], live: Bool = false, createdAt: Date) {
         self.sessionId = sessionId
         self.files = files
         self.client = client
         self.note = note
         self.previousSessionId = previousSessionId
         self.replies = replies
+        self.live = live
         self.createdAt = createdAt
     }
 
     private enum Keys: String, CodingKey {
-        case schemaVersion, sessionId, files, client, note, previousSessionId, replies, createdAt
+        case schemaVersion, sessionId, files, client, note, previousSessionId, replies, live, createdAt
         case path, contentHash   // 第 1 版只有一个文件，写在最外层
     }
 
@@ -115,6 +118,7 @@ public struct SessionRequest: Codable, Equatable, Sendable {
         note = try c.decodeIfPresent(String.self, forKey: .note)
         previousSessionId = try c.decodeIfPresent(String.self, forKey: .previousSessionId)
         replies = try c.decode([Reply].self, forKey: .replies)
+        live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? false
         createdAt = try c.decode(Date.self, forKey: .createdAt)
     }
 
@@ -128,6 +132,7 @@ public struct SessionRequest: Codable, Equatable, Sendable {
         try c.encode(note, forKey: .note)
         try c.encode(previousSessionId, forKey: .previousSessionId)
         try c.encode(replies, forKey: .replies)
+        try c.encode(live, forKey: .live)
         try c.encode(createdAt, forKey: .createdAt)
     }
 }

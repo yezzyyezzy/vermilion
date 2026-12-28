@@ -19,7 +19,12 @@ const places = new Map();   // 每份文件看到哪里了，切回来时接着�
 let dirty = false, saveTimer = 0;
 let items = [], activeId = null, commentsShown = true;
 let earlier = [], client = "";   // 上一轮的批注和对方的回应，只看不改
-let composer = null;     // { el, input, id, start, end, kind, original, timer, posted }
+let composer = null;     // { el, input, id, replyTo, start, end, kind, original, timer, posted }
+let live = false, approved = false;   // 实时批注；这一份已经单独通过
+let overall = null;      // 对整篇的意见，和批注一样能来回说
+let waiting = 0;         // 用户正忙着，过一会儿再换上新内容
+let lockTimer = 0, locked = "";
+const unsaid = new Map();   // 写了一半、还没发出的回复，按文件和批注记着
 let plusBlock = null;
 
 const el = (tag, className, text) => {
@@ -73,6 +78,7 @@ const editor = createEditor(article, {
     if (/^https?:/i.test(src)) { try { return { remote: new URL(src).host }; } catch { return { remote: src }; } }
     return { url: `vermilion-app://doc/${generation}?p=${encodeURIComponent(decode(src.split(/[?#]/)[0]))}` };
   },
+  onLocked: () => tell(`${client} 正在处理这一段，等它改完再动`),
   loadRemote: (url) => post({ type: "loadImage", url }),
   onLayout: () => layout(),
 });
@@ -122,7 +128,7 @@ function flush() {
 
 function paint() {
   const list = [];
-  for (const item of [...items, ...(composer ? [{ ...composer, id: "pending", kind: "comment" }] : [])]) {
+  for (const item of [...items, ...(composer && !composer.replyTo ? [{ ...composer, id: "pending", kind: "comment" }] : [])]) {
     const range = item.orphaned ? null : map.range(item.start, item.end);
     if (range) list.push({ id: item.id, kind: item.kind, ...range });
   }
@@ -137,6 +143,8 @@ function paint() {
 
 /** 一段文字在窗口里的位置。 */
 function boxFor({ start, end }) {
+  // 对整篇的意见放在最上面。
+  if (!end) { const { top, left } = article.getBoundingClientRect(); return { top: top + 14, left, bottom: top }; }
   // 那一段的字删光了，就对着它原来的位置。
   const at = start === end && map.blocks.length ? map.position(start) : null;
   const range = at === null ? map.range(start, end) : { from: at, to: at };
@@ -157,23 +165,32 @@ function ago(time) {
   if (minutes < 60) return `${minutes}分钟`;
   return minutes < 1440 ? `${Math.floor(minutes / 60)}小时` : `${Math.floor(minutes / 1440)}天`;
 }
-function who(when, ...more) {
-  const row = el("div", "who"), avatar = el("span", "avatar", "批");
+function who(when, ...more) { return person("批", "我", when, ...more); }
+function person(letter, name, when, ...more) {
+  const row = el("div", "who"), avatar = el("span", "avatar", letter);
   avatar.setAttribute("aria-hidden", "true");
-  row.append(avatar, el("b", "", "我"), el("span", "when", when), ...more);
+  row.append(avatar, el("b", "", name), el("span", "when", when), ...more);
   return row;
+}
+/** 对话里的一句，接在卡片下面。 */
+function line({ mine, status, text }, when) {
+  const node = el("div", mine ? "reply mine" : `reply ${status}`);
+  node.append(mine ? who(when) : person([...client][0] ?? "", client, when), el("div", "said", text));
+  return node;
 }
 setInterval(() => {
   for (const card of margin.querySelectorAll(".card")) {
     const item = items.find((i) => i.id === card.dataset.id);
     if (item) card.querySelector(".when").textContent = when(item);
+    for (const node of card.querySelectorAll(".reply[data-at]")) node.querySelector(".when").textContent = said(JSON.parse(node.dataset.at));
   }
 }, 60000);
+const said = ({ at, status }) => [ANSWERS[status], ago(at)].filter(Boolean).join(" · ");
 const when = (item) => [ago(item.createdAt), item.isDraft && "草稿"].filter(Boolean).join(" · ");
 
 /** 卡片该对着哪段文字。原文改掉了就对着原来那一段，找不到是 null。 */
 const spot = (item) => item.near ?? (item.orphaned ? null : item);
-const find = (id) => items.find((i) => i.id === id) ?? earlier.find((i) => i.id === id);
+const find = (id) => (overall?.id === id ? overall : null) ?? items.find((i) => i.id === id) ?? earlier.find((i) => i.id === id);
 
 /** 上一轮的批注，下面接着对方的回应。 */
 function earlierCard(item) {
@@ -188,11 +205,7 @@ function earlierCard(item) {
     if (item.text) card.append(el("div", "text", item.text), el("div", "more", "展开"));
   }
   for (const { status, message } of item.replies) {
-    const reply = el("div", `reply ${status}`), row = el("div", "who"), avatar = el("span", "avatar", [...client][0] ?? "");
-    avatar.setAttribute("aria-hidden", "true");
-    row.append(avatar, el("b", "", client), el("span", "when", ANSWERS[status]));
-    reply.append(row, el("div", "said", message));
-    card.append(reply);
+    card.append(line({ status, text: message }, ANSWERS[status]));
   }
   if (!item.replies.length) card.append(el("div", "reply label", `${client} 没有回应这条`));
   return card;
@@ -212,7 +225,7 @@ function quoteOf(item) {
 function drawCards() {
   const focused = document.activeElement?.dataset?.id;
   for (const node of margin.querySelectorAll(".card, .orphans, .pin")) node.remove();
-  const all = [...earlier, ...items], orphans = all.filter((i) => !spot(i));
+  const all = [...(overall ? [overall] : []), ...earlier, ...items], orphans = all.filter((i) => !spot(i));
   if (orphans.length) margin.append(el("div", "orphans", canComment() ? "原文已变，找不到位置" : "这些批注的原文已经改掉"));
   for (const item of [...orphans, ...all.filter(spot).sort((a, b) => spot(a).start - spot(b).start)]) {
     if (composer?.id === item.id) continue;
@@ -238,15 +251,55 @@ function drawCards() {
 function itemCard(item) {
   const card = el("div", "card"), actions = el("div", "actions");
   card.classList.toggle("draft", item.isDraft);
-  if (canComment() && item.kind !== "delete") actions.append(button("编辑", () => edit(item)));
-  if (canComment()) actions.append(button("移除", () => { flush(); post({ type: "remove", id: item.id }); }));
+  const remove = () => { flush(); post({ type: "remove", id: item.id }); };
+  if (canComment() && isSent(item)) {
+    actions.append(button(unsaid.has(unsaidKey(item.id)) ? "接着写回复" : "回复", () => reply(item)));
+    if (item.thread.canWithdraw && item !== overall) actions.append(button("收回", remove));
+  } else if (canComment()) {
+    if (item.kind !== "delete") actions.append(button("编辑", () => edit(item)));
+    actions.append(button("移除", remove));
+  }
   card.append(who(when(item), actions));
+  if (item === overall) card.append(el("div", "label", "对整篇的意见"));
   if (LABELS[item.kind]) card.append(el("div", "label", LABELS[item.kind]));
-  if (item.near) card.append(el("div", "label done", "原文已改"));
+  if (item.orphaned && item.near && !item.isMoving) card.append(el("div", "label done", "原文已改"));
   if (item.orphaned || item.kind === "delete") card.append(quoteOf(item));
   if (item.text) card.append(el("div", "text", item.text), el("div", "more", "展开"));
-  card.addEventListener("dblclick", () => { if (canComment() && item.kind !== "delete") edit(item); });
+  if (item.thread) discussion(card, item);
+  card.addEventListener("dblclick", () => { if (canEditNote(item)) edit(item); });
   return card;
+}
+
+const isSent = (item) => item.thread?.said.length > 0;
+const canEditNote = (item) => canComment() && !isSent(item) && item.kind !== "delete";
+const STATES = { held: () => "还没送出", queued: () => "已送出，排队中", working: () => `${client} 正在处理…`, unanswered: () => `${client} 漏掉了这条，回复一句就会再送` };
+
+/** 第一句就是批注本身，已经在卡片上了，这里接着放后面的来回和现在的状态。 */
+function discussion(card, item) {
+  const { state, said: lines } = item.thread, rest = lines.slice(1), older = rest.slice(0, -2);
+  if (older.length) card.append(el("div", "fold", `还有 ${older.length} 句`));
+  rest.forEach((l, i) => {
+    const node = line(l, said(l));
+    node.dataset.at = JSON.stringify({ at: l.at, status: l.status });
+    node.classList.toggle("older", i < older.length);
+    card.append(node);
+  });
+  if (STATES[state] && !item.isDraft) card.append(el("div", `state ${state}`, STATES[state]()));
+  if (state === "answered" && rest.at(-1)?.status === "question" && canComment()) card.append(button("回答", () => reply(item), "answer"));
+}
+
+const unsaidKey = (id) => `${docId}\n${id}`;
+function reportUnsaid() {
+  if (live) post({ type: "unsaid", count: [...unsaid.keys()].filter((k) => k.startsWith(`${docId}\n`)).length });
+}
+
+/** 在卡片下面接着说。 */
+function reply(item) {
+  settle();
+  activeId = item.id;
+  openComposer({ replyTo: item.id, start: 0, end: 0, text: unsaid.get(unsaidKey(item.id)) ?? "" });
+  for (const card of margin.querySelectorAll(".card")) card.classList.toggle("active", card.dataset.id === item.id);
+  layout();
 }
 
 function cardKey(e, card, item) {
@@ -257,7 +310,8 @@ function cardKey(e, card, item) {
     while (next && !next.matches(".card")) next = next[move];
     if (next) { next.focus({ preventScroll: true }); activate(next.dataset.id, true); }
   } else if (e.key === "Enter" && item.replies) { if (canComment() && item.near?.end > item.near?.start) followUp(item); }
-  else if (e.key === "Enter" && canComment() && item.kind !== "delete") edit(item);
+  else if (e.key === "Enter" && isSent(item)) { if (canComment()) reply(item); }
+  else if (e.key === "Enter" && canEditNote(item)) edit(item);
   else if (e.key === "Escape") { card.blur(); activate(null, false); }
   else return;
   e.preventDefault();
@@ -268,15 +322,21 @@ function layout() {
   const narrow = document.body.clientWidth < 880;
   document.body.classList.toggle("narrow", narrow);
   const pageTop = narrow ? -window.scrollY : margin.getBoundingClientRect().top;
-  const cards = [...margin.querySelectorAll(".card, .orphans, #composer")].map((node) => {
+  // 回复框跟着它那张卡片，两个当一个排。
+  const box = composer?.replyTo && composer.el, host = box && margin.querySelector(`.card[data-id="${CSS.escape(composer.replyTo)}"]`);
+  const cards = [...margin.querySelectorAll(".card, .orphans, #composer")].filter((node) => node !== box).map((node) => {
     const target = node.id === "composer" ? composer : find(node.dataset.id);
     const box = target && spot(target) ? boxFor(spot(target)) : null;
-    return { node, box, want: box ? box.top - pageTop - (node.id === "composer" || node.matches(".card") ? 14 : 0) : 0, fixed: node.id === "composer" };
+    return { node, box, want: box ? box.top - pageTop - (node.id === "composer" || node.matches(".card") ? 14 : 0) : 0, fixed: node.id === "composer" || node === host };
   });
   if (narrow) {
     for (const { node, box } of cards) {
       node.style.top = `${(box?.bottom ?? 0) - pageTop + 8}px`;
       node.style.left = `${Math.max(16, Math.min(box?.left ?? 16, document.body.clientWidth - 320))}px`;
+    }
+    if (host) {
+      box.style.top = `${parseFloat(host.style.top) + host.offsetHeight + 8}px`;
+      box.style.left = host.style.left;
     }
     let below = -Infinity;
     for (const pin of margin.querySelectorAll(".pin")) {
@@ -292,7 +352,7 @@ function layout() {
     if (text) node.classList.toggle("long", !node.classList.contains("active") && text.scrollHeight > text.clientHeight + 2);
   }
   cards.sort((a, b) => a.want - b.want);
-  for (const c of cards) { c.node.style.left = "0"; c.height = c.node.offsetHeight; }
+  for (const c of cards) { c.node.style.left = "0"; c.height = c.node.offsetHeight + (c.node === host ? box.offsetHeight + 8 : 0); }
   const pivot = cards.findIndex((c) => c.fixed);
   let y = -Infinity;
   for (const c of cards.slice(Math.max(pivot, 0))) {
@@ -304,6 +364,10 @@ function layout() {
   for (let i = pivot - 1; i >= 0; i--) {
     limit = Math.min(cards[i].want, limit - cards[i].height - 8);
     cards[i].node.style.top = `${limit}px`;
+  }
+  if (host) {
+    box.style.top = `${parseFloat(host.style.top) + host.offsetHeight + 8}px`;
+    box.style.left = "0";
   }
 }
 
@@ -327,19 +391,19 @@ function showComments(shown) {
 
 // ---- 写批注 ----
 
-function openComposer({ id = null, start, end, kind = "comment", text = "" }) {
+function openComposer({ id = null, replyTo = null, start, end, kind = "comment", text = "" }) {
   closeComposer();
   showComments(true);
   const box = el("div");
   box.id = "composer";
   const input = el("textarea");
-  input.setAttribute("aria-label", "批注内容");
+  input.setAttribute("aria-label", replyTo ? "回复内容" : "批注内容");
   input.value = text;
   const row = el("div", "row");
-  input.placeholder = HINTS[kind];
-  row.append(button("取消", closeComposer), button("保存", save, "save"));
+  input.placeholder = replyTo ? `回复 ${client}` : HINTS[kind];
+  row.append(button("取消", cancel), button(replyTo ? "发送" : "保存", save, "save"));
   box.append(who(""), input, row);
-  composer = { el: box, input, id, start, end, kind, original: text, timer: 0, posted: false };
+  composer = { el: box, input, id, replyTo, start, end, kind, original: text, timer: 0, posted: false };
   margin.append(box);
   tools.hidden = plus.hidden = true;
   if (id) drawCards();
@@ -362,6 +426,7 @@ function fit() {
 function onInput() {
   fit();
   clearTimeout(composer.timer);
+  if (composer.replyTo) return;
   composer.timer = setTimeout(() => {
     flush();
     const { id, start, end, kind, input } = composer;
@@ -388,9 +453,24 @@ function closeComposer() {
   paint();
 }
 
+function cancel() {
+  if (composer.replyTo) { unsaid.delete(unsaidKey(composer.replyTo)); reportUnsaid(); }
+  closeComposer();
+}
+
+/** 发出回复。没点发送就先留着，下次打开接着写。 */
+function finishReply(finished) {
+  const { replyTo: id, input } = composer, text = input.value.trim();
+  if (text && !finished) unsaid.set(unsaidKey(id), input.value); else unsaid.delete(unsaidKey(id));
+  closeComposer();
+  if (text && finished) { flush(); post({ type: "reply", id, text }); } else drawCards();
+  reportUnsaid();
+}
+
 /** 关掉输入框，发出要保存的内容；没写东西或没改动就什么都不发。 */
 function finishComposer(finished) {
   if (!composer) return;
+  if (composer.replyTo) return finishReply(finished);
   flush();
   const { id, start, end, kind, input, original } = composer;
   const text = input.value;
@@ -565,6 +645,53 @@ function scrollToHeading(name) {
 
 // ---- 看着对方改 ----
 
+/** 重新排版前的一段文字，现在在哪。那一段改了就给整段，删了就给后面最近的一段。 */
+function carry({ start, end }, before, { match, changed }) {
+  const old = before.blocks.findLastIndex((b) => b.start <= start), quote = before.text.slice(start, end);
+  const stayed = match.indexOf(old);
+  if (stayed >= 0) {
+    const by = map.blocks[stayed].start - before.blocks[old].start;
+    if (map.text.slice(start + by, end + by) === quote) return { start: start + by, end: end + by };
+  }
+  let at = stayed >= 0 ? stayed : changed.find((c) => c.old === old)?.index ?? match.findIndex((m) => m >= old);
+  if (at < 0) at = map.blocks.length - 1;
+  const block = map.blocks.slice(at).find((b) => b.end > b.start) ?? map.blocks.findLast((b) => b.end > b.start);
+  if (!block) return null;
+  const inside = quote ? map.text.indexOf(quote, block.start) : -1;
+  return inside >= 0 && inside + quote.length <= block.end ? { start: inside, end: inside + quote.length } : { start: block.start, end: block.end };
+}
+
+/** 光标在第几块的第几个字，重新排版后放回去。 */
+function caret() {
+  const { anchor, head } = view.state.selection;
+  if (!view.hasFocus() && anchor === head) return null;
+  return [anchor, head].map((pos) => {
+    const block = map.blockAt(pos);
+    return { index: Math.max(0, map.blocks.indexOf(block)), by: block ? pos - block.pos : 0 };
+  });
+}
+function putCaret(spots, { match, changed }) {
+  const [anchor, head] = spots.map(({ index: old, by }) => {
+    let at = match.indexOf(old);
+    if (at < 0) at = changed.find((c) => c.old === old)?.index ?? match.findIndex((m) => m >= old);
+    const block = map.blocks[at < 0 ? map.blocks.length - 1 : at];
+    return block.pos + Math.max(0, Math.min(by, block.node.content.size));
+  });
+  editor.select(anchor, head);
+}
+
+/** 对方正在处理的批注，它那几段先锁住。用户手上的字没存完就等一等。 */
+function lock() {
+  clearTimeout(lockTimer);
+  if (view.composing || dirty) { lockTimer = setTimeout(lock, 300); return; }
+  const ranges = canEdit() ? items.filter((i) => i.thread?.isLocked && spot(i)).map(spot) : [];
+  const blocks = map.blocks.filter((b) => ranges.some((r) => b.start <= r.end && b.end >= r.start));
+  const key = JSON.stringify([generation, blocks.map((b) => map.blocks.indexOf(b))]);
+  if (key === locked || (!blocks.length && !article.querySelector(".locked"))) return;
+  locked = key;
+  editor.lock(blocks);
+}
+
 /** 批注的原文被改掉以后，卡片还留在原来那一段旁边。返回那一段在新正文里的位置。 */
 function whereItWas({ quote, prefix }) {
   if (!past) return null;
@@ -627,7 +754,7 @@ news.addEventListener("click", () => {
 });
 document.addEventListener("keydown", (e) => {
   if (mode !== "watch" || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("#margin, #outline")) return;
-  if (e.key.length === 1 && e.key !== " ") tell("正文锁住了，免得和对方互相覆盖。想自己改，点右上角的「自己改」");
+  if (e.key.length === 1 && e.key !== " ") tell(approved ? "这份已经通过。还想改，点右上角的「撤回通过」" : "正文锁住了，免得和对方互相覆盖。想自己改，点右上角的「自己改」");
 });
 
 // ---- 给 Swift 调用的接口 ----
@@ -636,24 +763,39 @@ window.vermilion = {
   load(json) {
     const next = JSON.parse(json);
     const same = next.docId === docId;
-    if (same) { settle(); flush(); } else { closeComposer(); dirty = false; }
-    const spot = same ? reading() : null, shown = map;
+    clearTimeout(waiting);
+    // 正在打字或选字时先不换。手上的字交给 Swift 合并，它会再送一份合并好的来。
+    if (same && next.isLive && (view.composing || pressing || dirty)) {
+      if (!view.composing) flush();
+      waiting = setTimeout(() => vermilion.load(json), 300);
+      return;
+    }
+    const keep = same && live && next.isLive && next.mode === mode;   // 写了一半的批注和回复留在原处
+    if (keep) flush(); else if (same) { settle(); flush(); } else { if (composer?.replyTo) settle(); closeComposer(); dirty = false; }
+    const place = same ? reading() : null, shown = map, cursor = keep ? caret() : null, hadTools = keep && !tools.hidden;
     if (docId && !same) places.set(docId, window.scrollY);
-    ({ docId, generation, mode } = next);
+    ({ docId, generation, mode, isLive: live, isApproved: approved } = next);
     document.body.dataset.mode = mode;
     version = 0;
     tools.hidden = plus.hidden = true;
     const parsed = parse(next.markdown);
     origin = index(parsed.doc, parsed);
-    items = same && mode !== "read" ? items.map((i) => ({ ...i, orphaned: true, near: null })) : [];   // 新位置由 Swift 端算好后送回来
-    earlier = [];
+    const before = same && mode !== "read" ? items : [];
+    items = earlier = [];
+    if (!same) overall = null;
     if (!same) activeId = null;
     editor.load(parsed.doc, canEdit());
     map = new TextMap(parsed.doc);
+    const latest = same ? compare(shown, map) : null;
+    // 新位置由 Swift 端算好后送回来，这之前先靠着原来那一段。
+    items = before.map((i) => ({ ...i, orphaned: true, isMoving: true, near: live && spot(i) ? carry(spot(i), shown, latest) : null }));
+    if (composer && !composer.replyTo) Object.assign(composer, carry(composer, shown, latest) ?? { start: 0, end: 0 });
+    if (cursor && map.blocks.length) putCaret(cursor, latest);
     drawCards();
+    paint();
     drawOutline();
     news.hidden = true;
-    const latest = same ? compare(shown, map) : null, fresh = latest?.changed.map((c) => c.index) ?? [];
+    const fresh = latest?.changed.map((c) => c.index) ?? [];
     past = null;
     if (typeof next.baseline === "string") {
       const before = new TextMap(parse(next.baseline).doc), difference = compare(before, map);
@@ -661,9 +803,11 @@ window.vermilion = {
       editor.showChanges(map.blocks, difference, new Set(fresh));
     }
     layout();
-    if (same) { keepReading(spot, latest.match); announce(fresh); } else window.scrollTo(0, places.get(docId) ?? 0);
+    if (same) { keepReading(place, latest.match); announce(fresh); } else window.scrollTo(0, places.get(docId) ?? 0);
     markOutline();
+    if (hadTools) showTools();
     post({ type: "rendered", ...report() });
+    reportUnsaid();
   },
   setItems(json) {
     const next = JSON.parse(json);
@@ -679,9 +823,12 @@ window.vermilion = {
       if (old) return { ...i, orphaned: true, near: old.near, moved: old.moved };
       return { ...i, orphaned: true, moved: !found, near: found ? { start: i.start, end: i.end } : i.quote && !i.isElsewhere ? whereItWas(i) : null };
     });
-    if (!canComment()) for (const item of items) if (item.orphaned) item.near = whereItWas(item);
+    if (live || !canComment()) for (const item of items) if (item.orphaned) item.near = here.get(item.id)?.near ?? whereItWas(item);
+    const all = next.overall;
+    overall = all ? { id: "all", kind: "comment", text: all.said[0].text, createdAt: all.said[0].at, isDraft: false, thread: all, near: { start: 0, end: 0 } } : null;
     drawCards();
     paint();
+    lock();
   },
   /** 收好正在写的批注和没存的正文，返回该处理的消息。 */
   commit() {
@@ -704,7 +851,7 @@ window.vermilion = {
   step(direction) {
     settle();
     showComments(true);
-    const placed = [...earlier, ...items].filter(spot).sort((a, b) => spot(a).start - spot(b).start);
+    const placed = [...(overall ? [overall] : []), ...earlier, ...items].filter(spot).sort((a, b) => spot(a).start - spot(b).start);
     if (!placed.length) return;
     const at = placed.findIndex((i) => i.id === activeId);
     const next = at < 0 ? (direction > 0 ? 0 : placed.length - 1) : (at + direction + placed.length) % placed.length;

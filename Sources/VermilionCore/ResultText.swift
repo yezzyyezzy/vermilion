@@ -30,6 +30,52 @@ public enum ResultText {
         return out.joined(separator: "\n")
     }
 
+    /// 实时送出的一批批注。
+    static func format(_ batch: LiveBatch, session: Session) -> String {
+        (["新批注 \(batch.messages.count) 条，审阅还没结束。处理完调用 reply_and_wait，每条都要回应。", "会话：\(session.id)"]
+            + (batch.userEdited ? ["用户刚直接改过文件，修改前请重新读取。"] : [])
+            + approved(batch, session)
+            + list(batch.messages, again: batch.again, session)).joined(separator: "\n")
+    }
+
+    private static func approved(_ batch: LiveBatch, _ session: Session) -> [String] {
+        let paths = batch.approvedFiles.filter { session.request.paths.indices.contains($0) }.sorted().map { session.request.paths[$0] }
+        return paths.isEmpty ? [] : ["用户已经通过这几份，除了下面列出的批注，不要再改：" + paths.joined(separator: "、")]
+    }
+
+    /// 实时审阅的结论。leftover 是还没处理的批注。
+    static func format(_ result: ReviewResult, leftover: [CommentMessage], session: Session) -> String {
+        var out = [result.outcome == .approved ? "审阅结束：通过" : "审阅结束：用户放弃了这次审阅，没有给出结论", "会话：\(session.id)"]
+        if !result.overallComment.isEmpty { out.append("总体意见：\(result.overallComment)") }
+        if result.outcome == .approved, !leftover.isEmpty {
+            out += ["还有 \(leftover.count) 条批注没处理。改好就结束，不用再送审，也不用再调用 reply_and_wait。"]
+            out += list(leftover, again: [], session)
+        } else {
+            out.append("不要再改这些文件，也不用再调用 reply_and_wait。")
+        }
+        return out.joined(separator: "\n")
+    }
+
+    static func list(_ messages: [CommentMessage], again: Set<Int>, _ session: Session) -> [String] {
+        let paths = session.request.paths
+        var out = paths.count == 1 ? ["文件：\(paths[0])"] : []
+        for message in messages {
+            out.append("")
+            let marks = (message.isFollowUp ? " · 接着这条往下说" : "") + (again.contains(message.seq) ? " · 送过一次，还没收到回应" : "")
+            if let a = message.annotation {
+                out.append("[\(a.id)] \(position(a)) · \(name(message.isFollowUp ? .comment : a.kind))\(marks)")
+                if paths.count > 1, paths.indices.contains(message.file) { out.append("文件：\(paths[message.file])") }
+                out.append("原文：\(oneLine(a.quote))")
+            } else {
+                out.append("[\(message.annotationId)] 总体意见\(marks)")
+            }
+            if !message.text.isEmpty {
+                out.append((message.annotation?.kind == .replace && !message.isFollowUp ? "替换为：" : "批注：") + message.text)
+            }
+        }
+        return out
+    }
+
     private static func edited(_ file: FileResult?) -> String {
         file?.userEditedFile == true ? "用户直接改过文件：是。修改前请重新读取文件。" : "用户直接改过文件：否"
     }

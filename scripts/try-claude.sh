@@ -18,5 +18,5 @@ cd "$folder"
 exec claude --strict-mcp-config --mcp-config "$folder/.mcp-vermilion.json" \
   --plugin-dir "$root/integrations/claude-code" \
   --permission-mode acceptEdits \
-  --allowedTools "mcp__vermilion__request_review,mcp__vermilion__get_review,Skill(vermilion:vermilion-review)" \
+  --allowedTools "mcp__vermilion__request_review,mcp__vermilion__reply_and_wait,mcp__vermilion__get_review,Skill(vermilion:vermilion-review)" \
   -- "${1:-写两份 Markdown 给我审：report.md 是一份 800 字左右的报告，比较自建和托管 PostgreSQL；checklist.md 是对应的迁移清单。}"

@@ -22,6 +22,11 @@ public struct MarkdownFile: Equatable, Sendable {
         return MarkdownFile(text: text, contentHash: "sha256:" + SHA256.hexDigest([UInt8](data)), path: path)
     }
 
+    /// 磁盘上还是不是这一份。读不到时当作是，留给存盘那一步报错。
+    static func isCurrent(_ file: MarkdownFile) -> Bool {
+        (try? load(file.path)).map { $0.contentHash == file.contentHash } ?? true
+    }
+
     static func rawData(_ path: String) throws -> Data {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {

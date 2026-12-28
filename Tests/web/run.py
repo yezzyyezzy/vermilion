@@ -5,7 +5,7 @@
 
 需要 Linux、gir1.2-webkit2-4.1、python3-gi、xdotool、fonts-noto-cjk。
 """
-import json, mimetypes, os, shutil, subprocess, sys, tempfile, time, urllib.parse
+import json, mimetypes, os, queue, shutil, subprocess, sys, tempfile, threading, time, urllib.parse
 import gi
 gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0"); gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
@@ -391,15 +391,23 @@ def test_edit():
     assert a["quote"] == "XY" and a["startLine"] == line_of(path, "XY"), a
     assert not app.errors, app.errors
 
-    # 用户打字时文件在别处被改：不覆盖，另存一份，再载入新内容
+    # 用户打字时文件在别处被改：改的不是一处，两边都留下
     app.drag("WORD"); app.type("MINE")
     theirs = read().replace("一、背景", "一、别人改的"); open(path, "w", newline="").write(theirs)
+    app.send({"poll": True})
+    app.until(lambda: "MINE" in read(), "合并"); app.pump(.3)
+    assert read() == theirs.replace("WORD", "MINE") and not app.errors, app.errors
+    assert app.js("const t = document.getElementById('doc').textContent; return t.includes('别人改的') && t.includes('MINE')")
+
+    # 改的是同一处：不覆盖，另存一份，再载入新内容
+    app.drag("MINE"); app.type("AGAIN")
+    theirs = read().replace("MINE", "THEIRS"); open(path, "w", newline="").write(theirs)
     app.send({"poll": True})
     app.until(lambda: app.errors, "冲突提示"); app.pump(.3)
     assert read() == theirs, "覆盖了别人的改动"
     kept = app.errors.pop().rsplit(" ", 1)[1]
-    assert "MINE" in open(kept).read() and not app.errors
-    assert app.js("return document.getElementById('doc').textContent.includes('别人改的')")
+    assert "AGAIN" in open(kept).read() and not app.errors
+    assert app.js("return document.getElementById('doc').textContent.includes('THEIRS')")
 
     app.drag("别人改的"); app.type("END"); app.commit()     # 直接点完成也不丢
     assert "一、END" in read()
@@ -531,6 +539,129 @@ def test_several_files():
     assert "== 文件 2/2：" + other in out and "[a1] 第 30 行" in out and "[b1] 第 9 行" in out
     assert not app.errors, app.errors
     app.close()
+
+
+class Agent:
+    """代替 Claude Code：起一个真的 vermilion mcp，走一样的协议。"""
+    def __init__(self, *paths):
+        self.server = subprocess.Popen([BIN + "/vermilion", "mcp"], env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.lines, self.number = queue.Queue(), 0
+        threading.Thread(target=lambda: [self.lines.put(json.loads(l)) for l in self.server.stdout], daemon=True).start()
+        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "1"}})
+        self.lines.get(timeout=5)
+        self.server.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+        before = len(open(WORK + "/opened").readlines()) if os.path.exists(WORK + "/opened") else 0
+        self.call("request_review", {"paths": list(paths)})
+        while not os.path.exists(WORK + "/opened") or len(open(WORK + "/opened").readlines()) <= before: time.sleep(.02)
+        self.session = open(WORK + "/opened").readlines()[-1].strip().rsplit("/", 1)[1]
+
+    def request(self, method, params):
+        self.number += 1
+        self.server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.number, "method": method, "params": params}) + "\n")
+
+    def call(self, tool, arguments): self.request("tools/call", {"name": tool, "arguments": arguments})
+
+    def reply(self, *replies):
+        """回应几条，接着等下一条。"""
+        self.call("reply_and_wait", {"session_id": self.session, "replies": [dict(annotation_id=i, status=s, message=m) for i, s, m in replies]})
+
+    def receive(self, app):
+        """等到下一批批注，返回工具给出的文字。"""
+        box = []
+        def arrived():
+            while not self.lines.empty():
+                message = self.lines.get()
+                if message.get("id") == self.number: box.append(message["result"]["content"][0]["text"])
+            return box
+        app.until(arrived, "批注送到"); app.send({"poll": True}); app.pump(.3)
+        return box[0]
+
+    def close(self): self.server.stdin.close(); self.server.wait(5)
+
+
+def test_live():
+    """写完就送，对方改一条回一条；来回说几句；正在写、正在打字都不打断。"""
+    path = os.path.join(WORK, "live.md"); shutil.copy(os.path.join(ROOT, "samples/示例报告.md"), path)
+    read = lambda: open(path).read()
+    ai = Agent(path); app = App(); app.start(ai.session, path)
+    poll = lambda wait=.4: (app.send({"poll": True}), app.pump(wait))
+    states = lambda: app.js("return [...document.querySelectorAll('.card')].map(c => c.querySelector('.state')?.textContent ?? '')")
+    def write(old, new): text = read(); assert old in text, old; open(path, "w").write(text.replace(old, new))
+    app.drag("成本大约会下降"); app.note("give numbers"); app.x("key", "Return")
+    got = ai.receive(app); assert "[a1]" in got and "批注：give numbers" in got, got
+    assert states() == ["Claude Code 正在处理…"], states()
+    assert app.js("return [...document.querySelectorAll('.card .actions button')].map(b => b.textContent)") == ["回复"]
+    app.shot("40-正在处理")
+
+    # 正在处理的那一段锁住，别的段落照样能改
+    r = app.rect("成本大约会下降"); app.x("mousemove", int(r[0]) + 5, int(r[1])); app.x("click", 1); app.x("key", "z"); app.pump(1)
+    assert "z成本" not in read() and "成z本" not in read() and app.js("return document.getElementById('news').textContent") == "Claude Code 正在处理这一段，等它改完再动"
+
+    # 用户写着第二条，对方改好第一条：输入框、焦点和写了一半的字都在
+    app.drag("一次迁完"); app.note("why ")
+    write("**成本大约会下降**", "**成本会下降约 21%**"); write("## 一、背景", "新加的一段。\n\n## 一、背景")
+    ai.reply(("a1", "done", "按去年用量算的，约 21%。")); app.pump(.6); poll()
+    app.type("now")
+    assert app.js("return document.querySelector('#composer textarea').value") == "why now"
+    assert app.js("return document.querySelector('.mark.active').textContent") == "一次迁完"
+    card = app.js("return document.querySelector('.card').textContent"); assert "按去年用量算的" in card and "已改" in card and "原文已改" in card, card
+    app.shot("41-边写边改")
+    app.x("key", "Return"); got = ai.receive(app)
+    assert "[a2] 第 %d 行" % line_of(path, "一次迁完") in got and "why now" in got, got
+
+    # 用户在别处打字，对方同时存盘：两边都留下，光标不跳
+    r = app.rect("历史工单"); app.x("mousemove", int(r[0]) + 1, int(r[1])); app.x("click", 1); app.type("AB")
+    write("一次迁完", "分两批迁完"); poll(.1); app.type("CD"); app.pump(.5); poll(); app.type("EF"); app.pump(1.3); poll()
+    assert "ABCDEF历史工单" in read() and "分两批迁完" in read(), read()
+    assert "ABCDEF历史" in app.js("return document.getElementById('doc').textContent") and "分两批迁完" in app.js("return document.getElementById('doc').textContent")
+    assert not any("ABCDEF" in t for t in app.js("return [...document.querySelectorAll('.added')].map(e => e.textContent)")), "自己改的不该标绿"
+
+    # 对方反问，用户接着说；没发出的回复会留着
+    ai.reply(("a2", "question", "两批之间隔多久？")); app.pump(.6); poll(); assert app.js("return document.querySelector('.answer').textContent") == "回答"
+    app.click(".answer"); app.type("two "); app.shot("42-回复"); app.click("h1")
+    assert app.js("return document.getElementById('composer')") is None and app.log[-1] == {"type": "unsaid", "count": 1}, app.log[-1]
+    app.click(".answer"); app.type("weeks"); app.x("key", "Return")
+    got = ai.receive(app); assert "接着这条往下说" in got and "批注：two weeks" in got, got
+    assert app.log[-1] == {"type": "unsaid", "count": 0}
+    ai.reply(("a2", "done", "写进去了。")); app.pump(.6); poll()
+
+    # 攒着：写好先不送，点了送出才一起到；没被取走的能收回
+    app.send({"hold": True})
+    for quote, note in (("历史工单", "one"), ("费用不含", "two")): app.drag(quote); app.note(note); app.x("key", "Return"); app.pump(.2)
+    assert states().count("还没送出") == 2, states()
+    app.send({"send": "shorter please"}); got = ai.receive(app)
+    assert "新批注 3 条" in got and "总体意见" in got and "[a3]" in got and "[a4]" in got, got
+    assert app.js("return document.querySelector('.card .label').textContent") == "对整篇的意见"
+    app.js("scrollTo(0, 0)"); app.shot("43-整篇意见")
+    app.drag("具体取决于用量"); app.note("oops"); app.x("key", "Return"); app.send({"send": ""}); app.pump(.2)
+    assert "已送出，排队中" in states(), states()
+    app.js("[...document.querySelectorAll('.card')].find(c => c.textContent.includes('oops')).querySelector('.actions button:last-child').click()")
+    app.until(lambda: len(app.draft()["items"]) == 4, "收回")
+    app.commit(); app.send({"finish": "approved", "comment": ""}); app.pump(.4)
+    ai.reply(("a3", "done", "好")); assert "审阅结束：通过" in ai.receive(app)
+    assert not app.errors, app.errors
+    app.close(); ai.close()
+
+
+def test_live_files():
+    """一次交三份：批完送出一份、通过一份，其余照样能批。"""
+    paths = [os.path.join(WORK, "part%d.md" % i) for i in range(3)]
+    for i, p in enumerate(paths): open(p, "w").write("# file %d\n\nhello part %d here\n\nlast line\n" % (i, i))
+    ai = Agent(*paths); app = App(); app.start(ai.session, paths[0]); app.send({"hold": True})
+    def show(file): app.commit(); app.send({"file": file}); app.pump(.4)
+    app.drag("hello part 0"); app.note("one"); app.x("key", "Return"); app.pump(.2)
+    show(1); app.drag("hello part 1"); app.note("two"); app.x("key", "Return"); app.pump(.2)
+    show(0); app.send({"send": ""}); got = ai.receive(app); assert "one" in got and "two" not in got, got
+    ai.reply(("a1", "done", "ok")); app.pump(.6); app.send({"approve": 0}); app.pump(.4)
+    app.drag("last line"); assert app.js("return document.getElementById('tools').hidden")
+    app.x("key", "z"); assert app.js("return document.getElementById('news').textContent").startswith("这份已经通过")
+    app.shot("44-通过一份")
+    show(1); app.send({"send": ""}); got = ai.receive(app); assert "two" in got and "已经通过这几份" in got and paths[0] in got, got
+    show(2); app.drag("hello part 2"); app.note("three"); app.x("key", "Return"); app.send({"send": ""})
+    ai.reply(("b1", "done", "ok")); assert "three" in ai.receive(app); ai.reply(("c1", "done", "ok")); app.pump(.6)
+    app.send({"approve": 1}); app.send({"approve": 2}); assert "审阅结束：通过" in ai.receive(app)
+    assert not app.errors, app.errors
+    app.close(); ai.close()
 
 
 def test_width():
