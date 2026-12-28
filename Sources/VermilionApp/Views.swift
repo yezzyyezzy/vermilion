@@ -90,7 +90,7 @@ struct TopBar: View {
                     .lineLimit(1).truncationMode(.tail).help(model.status)
             }
             Spacer(minLength: 12)
-            WidthMenu(model: model)
+            LookButton(model: model)
             if model.canUnlock {
                 Button("自己改") { model.unlock() }
                     .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Palette.muted)
@@ -228,23 +228,59 @@ struct ApproveSheet: View {
     }
 }
 
-struct WidthMenu: View {
+/// 主题、字体、字号和宽度放在一个小面板里，改的时候面板不关，正文马上变，方便对比着挑。
+struct LookButton: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        Menu {
-            Picker("正文宽度", selection: $model.pageWidth) {
-                ForEach(PageWidth.allCases) { Text($0.title).tag($0) }
+        Button { model.isShowingLook.toggle() } label: { Image(systemName: "textformat.size") }
+            .buttonStyle(.plain)
+            .foregroundStyle(Palette.muted)
+            .help("显示设置：主题、字体、字号和宽度")
+            .accessibilityLabel("显示设置")
+            .popover(isPresented: $model.isShowingLook, arrowEdge: .bottom) { LookPanel(model: model) }
+    }
+}
+
+struct LookPanel: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
+            row("主题") {
+                Picker("主题", selection: $model.theme) { ForEach(Theme.allCases) { Text($0.title).tag($0) } }
             }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "arrow.left.and.right")
+            row("字体") {
+                Picker("正文字体", selection: $model.textFont) { ForEach(TextFont.allCases) { Text($0.title).tag($0) } }
+            }
+            row("字号") {
+                HStack(spacing: 8) {
+                    Stepper("正文字号", value: Binding(get: { model.textSize }, set: { model.setTextSize($0) }), in: TextSize.range)
+                        .accessibilityValue("\(model.textSize)")
+                    Text("\(model.textSize)").monospacedDigit()
+                    if model.textSize != TextSize.standard {
+                        Button("恢复默认") { model.setTextSize(TextSize.standard) }
+                            .buttonStyle(.plain).foregroundStyle(Palette.muted)
+                    }
+                }
+            }
+            row("宽度") {
+                Picker("正文宽度", selection: $model.pageWidth) {
+                    ForEach(PageWidth.allCases) { Text($0 == .fit ? "自适应" : $0.title).tag($0) }
+                }
+            }
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("正文宽度")
-        .accessibilityLabel("正文宽度")
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .font(.system(size: 13))
+        .padding(16)
+    }
+
+    private func row<Control: View>(_ title: String, @ViewBuilder _ control: () -> Control) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(Palette.muted)
+            control().fixedSize()
+        }
     }
 }
 

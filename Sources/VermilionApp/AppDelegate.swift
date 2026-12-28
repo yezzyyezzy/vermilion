@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        model.applyTheme()
         NSApp.mainMenu = makeMenu()
     }
 
@@ -136,11 +137,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             system("粘贴", #selector(NSText.paste(_:)), "v"),
             system("全选", #selector(NSText.selectAll(_:)), "a"),
         ])
-        _ = add("显示", PageWidth.allCases.map { width in
-            let item = own("正文宽度：\(width.title)", #selector(setPageWidth(_:)))
-            item.representedObject = width.rawValue
+        func choice(_ title: String, _ value: Any) -> NSMenuItem {
+            let item = own(title, #selector(setLook(_:)))
+            item.representedObject = value
             return item
-        })
+        }
+        // 美式键盘上加号要按 Shift。藏一个 ⌘=，不按 Shift 也能放大。
+        let plainLarger = own("放大文字", #selector(enlargeText(_:)), "=")
+        plainLarger.isHidden = true
+        plainLarger.allowsKeyEquivalentWhenHidden = true
+        _ = add("显示", Theme.allCases.map { choice("主题：\($0.title)", $0) } + [.separator()]
+            + TextFont.allCases.map { choice("正文字体：\($0.title)", $0) } + [
+                .separator(),
+                own("放大文字", #selector(enlargeText(_:)), "+"),
+                plainLarger,
+                own("缩小文字", #selector(shrinkText(_:)), "-"),
+                own("恢复默认字号", #selector(resetTextSize(_:)), "0"),
+                .separator(),
+            ] + PageWidth.allCases.map { choice("正文宽度：\($0.title)", $0) })
         _ = add("审阅", [
             own("完成或通过…", #selector(finish(_:)), "\r", [.command, .shift]),
             own("送出这份的批注", #selector(sendHeld(_:)), "\r", [.command, .option]),
@@ -171,9 +185,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(approveAll(_:)): return model.isLive && !model.othersLeft.isEmpty
         case #selector(toggleComments(_:)): return model.hasCards
         case #selector(previousAnnotation(_:)), #selector(nextAnnotation(_:)): return model.hasCards
-        case #selector(setPageWidth(_:)):
-            menuItem.state = menuItem.representedObject as? String == model.pageWidth.rawValue ? .on : .off
+        case #selector(setLook(_:)):
+            let isOn: Bool
+            switch menuItem.representedObject {
+            case let theme as Theme: isOn = theme == model.theme
+            case let font as TextFont: isOn = font == model.textFont
+            case let width as PageWidth: isOn = width == model.pageWidth
+            default: isOn = false
+            }
+            menuItem.state = isOn ? .on : .off
             return true
+        case #selector(enlargeText(_:)): return model.textSize < TextSize.range.upperBound
+        case #selector(shrinkText(_:)): return model.textSize > TextSize.range.lowerBound
+        case #selector(resetTextSize(_:)): return model.textSize != TextSize.standard
         default: return true
         }
     }
@@ -193,9 +217,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.beginFinish()
     }
 
-    @objc private func setPageWidth(_ sender: NSMenuItem) {
-        if let width = (sender.representedObject as? String).flatMap(PageWidth.init) { model.pageWidth = width }
+    @objc private func setLook(_ sender: NSMenuItem) {
+        switch sender.representedObject {
+        case let theme as Theme: model.theme = theme
+        case let font as TextFont: model.textFont = font
+        case let width as PageWidth: model.pageWidth = width
+        default: break
+        }
     }
+    @objc private func enlargeText(_ sender: Any?) { model.setTextSize(model.textSize + 1) }
+    @objc private func shrinkText(_ sender: Any?) { model.setTextSize(model.textSize - 1) }
+    @objc private func resetTextSize(_ sender: Any?) { model.setTextSize(TextSize.standard) }
     @objc private func sendHeld(_ sender: Any?) { model.sendHeld() }
     @objc private func writeOverall(_ sender: Any?) { model.beginOverall() }
     @objc private func approveAll(_ sender: Any?) {

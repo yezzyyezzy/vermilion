@@ -712,6 +712,51 @@ def test_width():
     app.close(); cli.terminate(); cli.wait()
 
 
+def test_text():
+    """字体和字号可选：正文、标题、代码按比例变，默认的样子不变，换了还停在原来那一段。"""
+    path, cli, session = begin("text.md")
+    app = App(); app.start(session, path)
+    css = lambda selector, name: app.js("return getComputedStyle(document.querySelector('%s')).%s" % (selector, name))
+    pick = lambda font, size: (app.js("vermilion.setText('%s', %d)" % (font, size)), app.pump(.1))
+    sizes = lambda: [css(s, "fontSize") for s in ["#doc p", "#doc h1", "#doc h2", "#doc pre", "#doc table"]]
+    before = sizes(), css("#doc p", "lineHeight"), app.js("return document.getElementById('doc').offsetHeight")
+    assert before[:2] == (["16px", "32px", "22px", "14px", "15px"], "24px"), before
+    pick("sans", 16); assert (sizes(), css("#doc p", "lineHeight"), app.js("return document.getElementById('doc').offsetHeight")) == before
+    app.drag("成本大约会下降"); app.note("n"); app.x("key", "Return")
+    card, margin = css(".card", "fontSize"), css("#margin", "width")
+    top = """const b = [...document.querySelectorAll('#doc .ProseMirror > *')];
+        const i = %s; return [i, b[i].getBoundingClientRect().top]"""
+    app.js("scrollTo(0, 500)"); app.pump(.1)
+    i, was = app.js(top % "b.findIndex((n) => n.getBoundingClientRect().bottom > 0)")
+    pick("serif", 21); now = app.js(top % i)[1]
+    assert app.js("return scrollY") > 0 and abs(now - was) < 30, (was, now)
+    assert sizes() == ["21px", "42px", "28.875px", "18.375px", "19.6875px"], sizes()
+    assert "Songti SC" in css("#doc p", "fontFamily") and "Songti SC" not in css("#doc pre", "fontFamily") + css(".card", "fontFamily")
+    assert (css(".card", "fontSize"), css("#margin", "width")) == (card, margin)
+    gap = app.js("return document.querySelector('.card').getBoundingClientRect().top - document.querySelector('.mark').getBoundingClientRect().top")
+    assert abs(gap) < 30 and app.js("return document.documentElement.scrollWidth - innerWidth") <= 0, gap
+    app.js("scrollTo(0, 0)"); app.shot("31-宋体大字")
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+    # 改动竖线在大字号的列表里也要和正文左边对齐
+    path, cli, session = begin("text-list.md", "- 甲\n  - 乙\n\n> 丙\n")
+    app = App(); app.start(session, path); app.js("vermilion.setText('sans', 21)")
+    app.commit(); app.send({"finish": "changes_requested", "comment": "x"}); cli.wait(10)
+    open(path, "w").write("- 甲一\n  - 乙一\n\n> 丙一\n"); app.send({"poll": True}); app.pump(.4)
+    bars = app.js("""const left = document.getElementById('doc').getBoundingClientRect().left;
+        return [...document.querySelectorAll('.changed')].map((n) => Math.round(n.getBoundingClientRect().left + parseFloat(getComputedStyle(n, '::after').left) - left))""")
+    assert bars == [-12, -12, -12], bars
+    app.shot("32-大字号竖线"); app.close()
+    path, cli, session = begin("text.json", '{\n  "a": 1\n}\n')
+    app = App(); app.start(session, path)
+    look = lambda: app.js("const s = getComputedStyle(document.querySelector('.line')); return [s.fontSize, s.lineHeight, s.fontFamily]")
+    small = look(); assert small[:2] == ["13px", "20px"], small
+    app.js("vermilion.setText('serif', 21)"); big = look()
+    assert big[0] == "17.0625px" and big[2] == small[2], big
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
 def test_narrow():
     path, cli, session = begin("narrow.md")
     app = App(width=700); app.start(session, path)
@@ -863,7 +908,8 @@ def test_one_megabyte():
     app.drag("成本大约会下降", nth=300); app.note("x"); app.type("y"); began = time.time(); app.type("z"); typed = time.time() - began
     app.click("#composer .save"); app.until(lambda: app.draft()["items"] and not app.draft()["items"][0]["isDraft"], "保存批注")
     assert app.draft()["items"][0]["annotation"]["startLine"] > 10000
-    r = app.rect("成本大约会下降", 301); app.x("mousemove", int(r[0]) + 5, int(r[1])); app.x("click", 1); app.type("a")
+    r = app.rect("成本大约会下降", 301); app.x("mousemove", int(r[0]) + 5, int(r[1])); app.x("click", 1)
+    app.until(lambda: app.js("return document.activeElement.matches('.ProseMirror') && getSelection().anchorNode.parentElement.closest('p')?.textContent.startsWith('第301组')"), "光标放好"); app.type("a")
     began = time.time(); app.type("b"); edited = time.time() - began
     app.until(lambda: "ab" in open(path).read().split("---\n")[-1], "存盘")
     # 点完成，看着对方改：只算重新排版的时间

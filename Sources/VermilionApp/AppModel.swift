@@ -16,6 +16,41 @@ enum PageWidth: String, CaseIterable, Identifiable {
     }
 }
 
+/// 深浅色。整个应用一起换，网页和流程图跟着应用走。
+enum Theme: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+    /// nil 就是跟随系统。
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+/// 正文字体。rawValue 会存进偏好设置，也传给网页。代码总是等宽字体，不受影响。
+enum TextFont: String, CaseIterable, Identifiable {
+    case sans, serif
+    var id: String { rawValue }
+    var title: String { self == .sans ? "黑体" : "宋体" }
+}
+
+/// 正文字号，单位像素。
+enum TextSize {
+    static let standard = 16
+    static let range = 15...21
+    static func clamp(_ size: Int) -> Int { min(max(size, range.lowerBound), range.upperBound) }
+}
+
 // 全部用 ObservableObject。macOS 27 SDK 里的 @State 是宏，插件只随 Xcode 提供，
 // 只装 Command Line Tools 的机器编译不了，所以界面代码里不用 @State。
 @MainActor
@@ -42,6 +77,21 @@ final class AppModel: ObservableObject {
             applyWidth()
         }
     }
+    @Published var theme = UserDefaults.standard.string(forKey: "theme").flatMap(Theme.init) ?? .system {
+        didSet {
+            UserDefaults.standard.set(theme.rawValue, forKey: "theme")
+            applyTheme()
+        }
+    }
+    @Published var textFont = UserDefaults.standard.string(forKey: "textFont").flatMap(TextFont.init) ?? .sans {
+        didSet {
+            UserDefaults.standard.set(textFont.rawValue, forKey: "textFont")
+            applyText()
+        }
+    }
+    @Published private(set) var textSize = TextSize.clamp(UserDefaults.standard.object(forKey: "textSize") as? Int ?? TextSize.standard)
+    /// 顶栏的「显示设置」开着没有。
+    @Published var isShowingLook = false
     @Published var isFinishing = false
     @Published var overallComment = ""
     @Published var includeDrafts = true
@@ -280,6 +330,7 @@ final class AppModel: ObservableObject {
         case .ready:
             webReady = true
             applyWidth()
+            applyText()
             reload(force: true)
         case .openLink(let raw):
             if let url = ContentPolicy.externalLink(raw) { NSWorkspace.shared.open(url) }
@@ -308,6 +359,21 @@ final class AppModel: ObservableObject {
 
     private func applyWidth() {
         if webReady { web.call("setWidth", pageWidth.rawValue) }
+    }
+
+    /// 要赶在显示窗口之前调用一次，免得先闪一下另一种颜色。
+    func applyTheme() { NSApp.appearance = theme.appearance }
+
+    func setTextSize(_ size: Int) {
+        let size = TextSize.clamp(size)
+        guard size != textSize else { return }
+        textSize = size
+        UserDefaults.standard.set(size, forKey: "textSize")
+        applyText()
+    }
+
+    private func applyText() {
+        if webReady { web.call("setText", textFont.rawValue, textSize) }
     }
 
     func step(_ direction: Int) { web.call("step", direction) }
