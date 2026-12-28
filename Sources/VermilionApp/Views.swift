@@ -287,11 +287,13 @@ struct Sidebar: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                SectionTitle(text: "文件")
-                ForEach(model.queue) { entry in
-                    if entry.isFirst, entry.id != model.queue.first?.id { Rule().padding(.vertical, 6) }
-                    SidebarRow(text: entry.name, detail: entry.detail, isChanged: entry.isChanged,
-                               isSelected: entry.id == model.currentID) { model.select(entry) }
+                ForEach(model.groups) { group in
+                    if group.id != model.groups.first?.id { Rule().padding(.top, 8) }
+                    GroupTitle(title: group.title, detail: group.detail)
+                    ForEach(group.entries) { entry in
+                        SidebarRow(text: entry.name, detail: entry.detail, isChanged: entry.isChanged,
+                                   isSelected: entry.id == model.currentID) { model.select(entry) }
+                    }
                 }
             }
             .padding(10)
@@ -301,10 +303,22 @@ struct Sidebar: View {
     }
 }
 
-struct SectionTitle: View {
-    let text: String
+/// 一个会话的标题，和它来自哪个工具、哪个项目。
+struct GroupTitle: View {
+    let title: String
+    let detail: String
+
     var body: some View {
-        Text(text).font(.system(size: 11)).foregroundStyle(Palette.muted).padding(.horizontal, 8).padding(.top, 8)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(2)
+            Text(detail).font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .help("\(title)\n\(detail)")
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

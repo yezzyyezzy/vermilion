@@ -162,7 +162,7 @@ public struct SessionStore: Sendable {
 
     /// 其中任何一份文件有未完成的会话就接着用，把没有的文件加进去；否则新建。
     public func open(paths: [String], client: String, note: String? = nil, previousSessionId: String? = nil,
-                     replies: [Reply] = [], live: Bool = false, now: Date = Date()) throws -> Session {
+                     replies: [Reply] = [], live: Bool = false, origin: Origin? = nil, now: Date = Date()) throws -> Session {
         var files: [FileReference] = []
         for path in paths {
             let real = try resolveRealPath(path)
@@ -187,6 +187,7 @@ public struct SessionStore: Sendable {
                     }
                     existing.request.client = client
                     existing.request.live = live
+                    existing.request.origin = origin ?? existing.request.origin
                     existing.request.note = note ?? existing.request.note
                     existing.request.previousSessionId = previous ?? existing.request.previousSessionId
                     if !replies.isEmpty { existing.request.replies = replies }
@@ -197,7 +198,7 @@ public struct SessionStore: Sendable {
             removeExpired(now: now)
             let id = UUID().uuidString
             let request = SessionRequest(sessionId: id, files: files, client: client, note: note,
-                                         previousSessionId: previous, replies: replies, live: live, createdAt: now)
+                                         previousSessionId: previous, replies: replies, live: live, origin: origin, createdAt: now)
             let session = Session(directory: root.appendingPathComponent(id), request: request)
             try makePrivateDirectory(session.directory)
             // request.json 最后写：它出现时，会话才算建好。
@@ -206,6 +207,16 @@ public struct SessionStore: Sendable {
             }
             try JSONFile.write(request, to: session.requestURL)
             return session
+        }
+    }
+
+    /// 会话的标题会变：对方起得晚，或者用户改了名。
+    func update(_ origin: Origin, for session: Session) throws {
+        try locked {
+            var latest = try self.session(id: session.id)
+            guard latest.request.origin != origin else { return }
+            latest.request.origin = origin
+            try JSONFile.write(latest.request, to: latest.requestURL)
         }
     }
 
