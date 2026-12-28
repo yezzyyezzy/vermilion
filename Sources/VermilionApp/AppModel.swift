@@ -60,6 +60,7 @@ final class AppModel: ObservableObject {
     var onShowSetup: () -> Void = {}
     let web = WebBridge()
     private let store = SessionStore.standard()
+    private lazy var reviews = ReviewQueue(store: store)
     private var review: OpenReview?
     private var reader: DocumentController?       // 从「打开…」进来的，只阅读
     private var controller: DocumentController? { review?.current ?? reader }
@@ -111,7 +112,9 @@ final class AppModel: ObservableObject {
                 notice = "\(session.request.paths[0].lastPathComponent) 也在等你审，已排在左侧"
                 return
             }
-            show(OpenReview(session: session, store: store, showing: controller?.path))
+            let next = reviews.review(session)
+            next.select(session.request.paths.firstIndex { $0 == controller?.path } ?? 0)
+            show(next)
         } catch { notice = "\(error)" }
     }
 
@@ -139,7 +142,9 @@ final class AppModel: ObservableObject {
         }
         do {
             let session = try store.session(id: entry.session)
-            show(OpenReview(session: session, store: store, showing: session.request.paths[entry.file]))
+            let next = reviews.review(session)
+            next.select(entry.file)
+            show(next)
         } catch { notice = "\(error)" }
     }
 
@@ -168,10 +173,8 @@ final class AppModel: ObservableObject {
 
     private func tick() {
         ticks += 1
-        if webReady, reload(force: false), let review {
-            if review.phase == .reviewing { notice = "文件刚被改动，已重新加载" } else { review.noteChange(review.index) }
-        }
-        review?.checkOthers()
+        if webReady, reload(force: false), review?.phase == .reviewing { notice = "文件刚被改动，已重新加载" }
+        review?.checkChanges()
         if ticks % 3 == 1 {
             refreshRequest()
             refreshQueue()
@@ -188,38 +191,18 @@ final class AppModel: ObservableObject {
         sync()
     }
 
-    /// 待审的、对方正在改的，加上现在开着的这次。
     private func refreshQueue() {
-        let now = Date()
-        var sessions = store.pending() + store.revising(now: now)
-        if let review, !sessions.contains(where: { $0.id == review.session.id }) { sessions.append(review.session) }
-        let entries = sessions.flatMap { session -> [QueueEntry] in
-            let open = review?.session.id == session.id ? review : nil
-            let paths = session.request.paths, names = paths.map(\.lastPathComponent)
-            return paths.indices.map { file in
+        let entries = reviews.refresh(current: review).flatMap { open -> [QueueEntry] in
+            let paths = open.session.request.paths, names = paths.map(\.lastPathComponent)
+            return open.documents.indices.map { file in
                 // 几份文件重名时，带上所在文件夹。
                 let name = names.filter { $0 == names[file] }.count > 1
                     ? paths[file].split(separator: "/").suffix(2).joined(separator: "/") : names[file]
-                return QueueEntry(session: session.id, file: file, name: name,
-                                  detail: detail(session, file, open, now), isChanged: open?.changed.contains(file) ?? false)
+                return QueueEntry(session: open.session.id, file: file, name: name,
+                                  detail: open.fileStatus(file), isChanged: open.changed.contains(file))
             }
         }
         if entries != queue { queue = entries }
-    }
-
-    private func detail(_ session: Session, _ file: Int, _ open: OpenReview?, _ now: Date) -> String {
-        if let open {
-            let count = open.documents[file].review?.items.count ?? 0
-            switch open.phase {
-            case .reviewing: return count > 0 ? "\(count) 条批注" : open.viewed.contains(file) ? "没有批注" : "还没看"
-            case .revising: return open.changed.contains(file) ? "已改动" : count > 0 ? "\(count) 条批注，还没改" : "没有批注"
-            case .approved: return "已通过"
-            case .dismissed: return "已放弃"
-            }
-        }
-        let name = displayName(client: session.request.client)
-        if store.isFinished(session) { return "\(name) 正在修改" }
-        return store.waiter(session)?.isConnected(now: now) == true ? "\(name) 在等你" : "\(name) 已断开"
     }
 
     private func updateStatus() {

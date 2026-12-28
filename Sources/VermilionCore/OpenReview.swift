@@ -19,7 +19,13 @@ public final class OpenReview {
     private var lastChange: (at: Date, file: Int)?
 
     /// path 是想先看的文件，没有就看第一份。
-    public init(session: Session, store: SessionStore, showing path: String? = nil) {
+    public convenience init(session: Session, store: SessionStore, showing path: String? = nil) {
+        self.init(unopened: session, store: store)
+        select(path.flatMap { session.request.paths.firstIndex(of: $0) } ?? 0)
+    }
+
+    /// 只列在左侧、用户还没点开，不算看过。
+    init(unopened session: Session, store: SessionStore) {
         self.session = session
         self.store = store
         if let result = store.result(session) {
@@ -28,7 +34,6 @@ public final class OpenReview {
         }
         addDocuments()
         showReplies()
-        select(path.flatMap { session.request.paths.firstIndex(of: $0) } ?? 0)
     }
 
     public var current: DocumentController { documents[index] }
@@ -54,17 +59,12 @@ public final class OpenReview {
         return true
     }
 
-    /// 看一眼没在显示的文件；正在显示的那份由 current.load() 负责。
-    public func checkOthers(now: Date = Date()) {
-        for (file, document) in documents.enumerated() where file != index {
-            if document.contentChanged() { noteChange(file, now: now) }
+    /// 看一眼每份文件有没有被对方改过。重新排版由 current.load() 负责。
+    public func checkChanges(now: Date = Date()) {
+        for (file, document) in documents.enumerated() where document.contentChanged() && phase != .reviewing {
+            changed.insert(file)
+            lastChange = (now, file)
         }
-    }
-
-    public func noteChange(_ file: Int, now: Date = Date()) {
-        guard phase != .reviewing else { return }
-        changed.insert(file)
-        lastChange = (now, file)
     }
 
     // MARK: 结论
@@ -95,6 +95,17 @@ public final class OpenReview {
     }
 
     // MARK: 状态
+
+    /// 左侧文件名下面的小字。只说这份文件自己的情况，和有没有选中它无关；对方在做什么由 status() 说。
+    public func fileStatus(_ file: Int) -> String {
+        let count = documents[file].review?.items.count ?? 0
+        switch phase {
+        case .reviewing: return count > 0 ? "\(count) 条批注" : viewed.contains(file) ? "没有批注" : "还没看"
+        case .revising: return changed.contains(file) ? "已改动" : count > 0 ? "\(count) 条批注，还没改" : "没有批注"
+        case .approved: return "已通过"
+        case .dismissed: return "已放弃"
+        }
+    }
 
     public func status(now: Date = Date()) -> String {
         let name = displayName(client: session.request.client)

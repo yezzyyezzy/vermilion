@@ -36,8 +36,7 @@ while let line = readLine() {
             call = try review?.current.load(force: true)
         } else if command.poll == true, let review {
             call = try review.current.load()
-            if call != nil { review.noteChange(review.index) }
-            review.checkOthers()
+            review.checkChanges()
         } else if let outcome = command.finish {
             try review?.setOverallComment(command.comment ?? "")
             try review?.finish(outcome)

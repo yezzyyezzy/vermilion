@@ -45,7 +45,7 @@ public final class DocumentController {
         mode = review == nil ? .read : .review
     }
 
-    /// 没在显示的文件也要知道它有没有被改。只看一眼内容，不排版。
+    /// 对方有没有改过这份文件，在不在显示都一样查。只看一眼内容，不排版。用户在应用里改的不算。
     func contentChanged() -> Bool {
         let now = MarkdownFile.stamp(path)
         guard now != nil, now != peekStamp else { return false }
@@ -90,6 +90,7 @@ public final class DocumentController {
                 let saved = try MarkdownFile.save(markdown, to: path, expectedHash: file.contentHash)
                 loaded = (saved, generation)
                 stamp = MarkdownFile.stamp(path)
+                (peekStamp, peekHash) = (stamp, saved.contentHash)
                 review.markEdited()
             } catch {
                 let kept = try review.keepUnsaved(markdown)
