@@ -321,9 +321,8 @@ const scrollToY = (y) => window.scrollTo({ top: window.scrollY + y, behavior: "s
 function showComments(shown) {
   if (shown === commentsShown) return;
   commentsShown = shown;
-  document.body.classList.toggle("quiet", !shown);
   paint();
-  layout();
+  rearrange(() => document.body.classList.toggle("quiet", !shown));
 }
 
 // ---- 写批注 ----
@@ -598,6 +597,14 @@ function keepReading(spot, match) {
   window.scrollBy({ top: view.coordsAtPos(map.blocks[at].pos, 1).top - spot.top, behavior: "instant" });
 }
 
+/** 做一件会改变正文宽度的事，正在看的那一块留在原处。 */
+function rearrange(change) {
+  const spot = reading();
+  change();
+  layout();
+  keepReading(spot, map.blocks.map((_, i) => i));
+}
+
 let newsAt = null, newsTimer = 0;
 function tell(text, block = null) {
   clearTimeout(newsTimer);
@@ -702,6 +709,12 @@ window.vermilion = {
     const at = placed.findIndex((i) => i.id === activeId);
     const next = at < 0 ? (direction > 0 ? 0 : placed.length - 1) : (at + direction + placed.length) % placed.length;
     activate(placed[next].id, true);
+  },
+  /** 正文宽度：standard、medium、wide 或 fit，各是多宽写在 theme.css 里。 */
+  setWidth(name) {
+    rearrange(() => { document.body.dataset.width = name; });
+    plus.hidden = true;
+    if (!tools.hidden) showTools();
   },
   scrollTo: scrollToHeading,
   setImage(source, dataURL) {

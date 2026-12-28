@@ -14,6 +14,20 @@ struct QueueEntry: Identifiable, Equatable {
     var id: String { "\(session)#\(file)" }
 }
 
+/// 正文宽度。rawValue 会存进偏好设置，也传给网页，各是多宽写在 theme.css 里。
+enum PageWidth: String, CaseIterable, Identifiable {
+    case standard, medium, wide, fit
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .standard: return "标准"
+        case .medium: return "较宽"
+        case .wide: return "宽"
+        case .fit: return "自适应页面宽度"
+        }
+    }
+}
+
 // 全部用 ObservableObject。macOS 27 SDK 里的 @State 是宏，插件只随 Xcode 提供，
 // 只装 Command Line Tools 的机器编译不了，所以界面代码里不用 @State。
 @MainActor
@@ -33,6 +47,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var fileError: String?
     @Published var notice: String?
     @Published var sidebarVisible = true
+    @Published var pageWidth = UserDefaults.standard.string(forKey: "pageWidth").flatMap(PageWidth.init) ?? .standard {
+        didSet {
+            UserDefaults.standard.set(pageWidth.rawValue, forKey: "pageWidth")
+            applyWidth()
+        }
+    }
     @Published var isFinishing = false
     @Published var overallComment = ""
     @Published var includeDrafts = true
@@ -244,6 +264,7 @@ final class AppModel: ObservableObject {
         switch message {
         case .ready:
             webReady = true
+            applyWidth()
             reload(force: true)
         case .openLink(let raw):
             if let url = ContentPolicy.externalLink(raw) { NSWorkspace.shared.open(url) }
@@ -266,6 +287,10 @@ final class AppModel: ObservableObject {
             messages.forEach { self?.receive($0) }
             next()
         }
+    }
+
+    private func applyWidth() {
+        if webReady { web.call("setWidth", pageWidth.rawValue) }
     }
 
     func step(_ direction: Int) { web.call("step", direction) }

@@ -1,7 +1,7 @@
 #!/usr/bin/python3.12
 """端到端测试：真的 WebKit、真的鼠标键盘、真的 vermilion 命令和 VermilionCore，只有 SwiftUI 外壳是替身。
 
-  swift build && xvfb-run -s "-screen 0 1280x900x24" /usr/bin/python3.12 Tests/web/run.py [截图目录]
+  swift build && xvfb-run -s "-screen 0 1600x900x24" /usr/bin/python3.12 Tests/web/run.py [截图目录]
 
 需要 Linux、gir1.2-webkit2-4.1、python3-gi、xdotool、fonts-noto-cjk。
 """
@@ -531,6 +531,38 @@ def test_several_files():
     assert "== 文件 2/2：" + other in out and "[a1] 第 30 行" in out and "[b1] 第 9 行" in out
     assert not app.errors, app.errors
     app.close()
+
+
+def test_width():
+    """正文宽度可选：各档的宽度、批注栏、换宽度后还停在原来那一段。"""
+    path, cli, session = begin("width.md")
+    app = App(width=1600); app.start(session, path)
+    doc = lambda: app.js("return Math.round(document.getElementById('doc').getBoundingClientRect().width)")
+    overflow = lambda: app.js("return document.documentElement.scrollWidth - innerWidth")
+    pick = lambda name: (app.js("vermilion.setWidth('%s')" % name), app.pump(.1))
+    assert doc() == 626
+    for name, width in [("medium", 780), ("wide", 960), ("standard", 626)]:
+        pick(name); assert doc() == width and overflow() <= 0, (name, doc())
+    pick("fit"); app.shot("30-自适应")
+    full = app.js("return document.body.clientWidth") - 64 - 24
+    assert doc() == full - 45 - 282 and overflow() <= 0, doc()
+    app.drag("成本大约会下降"); app.note("n"); app.x("key", "Return")
+    gap = app.js("return document.querySelector('.card').getBoundingClientRect().top - document.querySelector('.mark').getBoundingClientRect().top")
+    assert abs(gap) < 30, gap
+    app.js("vermilion.toggleComments()"); assert doc() == full, doc()
+    app.js("vermilion.toggleComments()"); assert doc() == full - 45 - 282, doc()
+    # 换宽度后，视口最上面那一块不动
+    top = """const b = [...document.querySelectorAll('#doc .ProseMirror > *')];
+        const i = %s; return [i, b[i].getBoundingClientRect().top]"""
+    app.js("scrollTo(0, 500)"); app.pump(.1)
+    i, before = app.js(top % "b.findIndex((n) => n.getBoundingClientRect().bottom > 0)")
+    pick("standard"); after = app.js(top % i)[1]
+    assert app.js("return scrollY") > 0 and abs(after - before) < 30, (before, after)
+    assert not app.errors, app.errors
+    app.close()
+    app = App(width=700); app.start(session, path); pick("fit")
+    assert doc() == app.js("return document.body.clientWidth") - 64 - 48 and overflow() <= 0, doc()
+    app.close(); cli.terminate(); cli.wait()
 
 
 def test_narrow():

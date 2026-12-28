@@ -136,6 +136,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             system("粘贴", #selector(NSText.paste(_:)), "v"),
             system("全选", #selector(NSText.selectAll(_:)), "a"),
         ])
+        _ = add("显示", PageWidth.allCases.map { width in
+            let item = own("正文宽度：\(width.title)", #selector(setPageWidth(_:)))
+            item.representedObject = width.rawValue
+            return item
+        })
         _ = add("审阅", [
             own("完成…", #selector(finish(_:)), "\r", [.command, .shift]),
             .separator(),
@@ -160,6 +165,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(commentSelection(_:)): return model.canFinish
         case #selector(toggleComments(_:)): return model.hasCards
         case #selector(previousAnnotation(_:)), #selector(nextAnnotation(_:)): return model.hasCards
+        case #selector(setPageWidth(_:)):
+            menuItem.state = menuItem.representedObject as? String == model.pageWidth.rawValue ? .on : .off
+            return true
         default: return true
         }
     }
@@ -179,6 +187,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         model.beginFinish()
     }
 
+    @objc private func setPageWidth(_ sender: NSMenuItem) {
+        if let width = (sender.representedObject as? String).flatMap(PageWidth.init) { model.pageWidth = width }
+    }
     @objc private func commentSelection(_ sender: Any?) { model.commentSelection() }
     @objc private func toggleComments(_ sender: Any?) { model.toggleComments() }
     @objc private func previousAnnotation(_ sender: Any?) { model.step(-1) }

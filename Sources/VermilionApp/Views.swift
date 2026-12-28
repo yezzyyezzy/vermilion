@@ -87,6 +87,7 @@ struct TopBar: View {
                     .lineLimit(1).truncationMode(.tail).help(model.status)
             }
             Spacer(minLength: 12)
+            WidthMenu(model: model)
             if model.canUnlock {
                 Button("自己改") { model.unlock() }
                     .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Palette.muted)
@@ -103,6 +104,26 @@ struct TopBar: View {
         .padding(.horizontal, 14)
         .frame(height: 44)
         .background(Palette.paper)
+    }
+}
+
+struct WidthMenu: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Menu {
+            Picker("正文宽度", selection: $model.pageWidth) {
+                ForEach(PageWidth.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "arrow.left.and.right")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("正文宽度")
+        .accessibilityLabel("正文宽度")
     }
 }
 
