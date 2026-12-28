@@ -99,8 +99,8 @@ public struct SessionStore: Sendable {
     public func draft(_ session: Session, file: Int = 0) -> Draft? { JSONFile.read(Draft.self, from: session.draftURL(file)) }
 
     /// 批注已经送回、对方还在改的会话。同一份文件又有了新的一轮，旧的就不算。
-    public func revising(now: Date) -> [Session] {
-        let sessions = all()
+    public func revising(now: Date, among known: [Session]? = nil) -> [Session] {
+        let sessions = known ?? all()
         return sessions.enumerated().filter { index, session in
             guard waiter(session)?.isServing(now: now) == true, result(session)?.outcome == .changesRequested else { return false }
             // 时间只记到秒，同一秒建的分不出先后，所以接着这一轮的另外认。
