@@ -42,7 +42,7 @@ struct RootView: View {
             if let error = model.fileError { Banner(text: error, close: nil) }
             if let notice = model.notice { Banner(text: notice, close: { model.notice = nil }) }
             HStack(spacing: 0) {
-                if model.sidebarVisible, model.queue.count > 1 {
+                if model.showsSidebar {
                     Sidebar(model: model).frame(width: 208)
                     Rectangle().fill(Palette.line).frame(width: 1)
                 }
@@ -76,8 +76,8 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if model.queue.count > 1 {
-                Button { model.sidebarVisible.toggle() } label: { Image(systemName: "sidebar.left") }
+            if model.list.hasOthers {
+                Button { model.toggleSidebar() } label: { Image(systemName: "sidebar.left") }
                     .buttonStyle(.plain)
                     .foregroundStyle(Palette.muted)
                     .help("显示或收起文件列表")
@@ -285,21 +285,110 @@ struct Sidebar: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(model.groups) { group in
-                    if group.id != model.groups.first?.id { Rule().padding(.top, 8) }
-                    GroupTitle(title: group.title, detail: group.detail)
-                    ForEach(group.entries) { entry in
-                        SidebarRow(text: entry.name, detail: entry.detail, isChanged: entry.isChanged,
-                                   isSelected: entry.id == model.currentID) { model.select(entry) }
+        let list = model.list, sections = list.sections
+        VStack(spacing: 0) {
+            // 只有一个会话时没什么可筛的。
+            if list.active.count > 1 {
+                FilterMenu(model: model)
+                Rule()
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(sections) { section in
+                        if section.id != sections.first?.id { Rule().padding(.top, 8) }
+                        GroupTitle(title: section.group.title, detail: section.group.detail)
+                        rows(section.entries)
+                        if section.passedCount > 0 {
+                            FoldButton(title: "已通过 \(section.passedCount) 份", isOpen: list.isOpen(section.id)) {
+                                model.togglePassed(in: section.id)
+                            }
+                            rows(section.passed)
+                        }
+                    }
+                    if list.passedGroupCount > 0 {
+                        if !sections.isEmpty { Rule().padding(.top, 8).padding(.bottom, 4) }
+                        FoldButton(title: "已通过的会话 \(list.passedGroupCount) 个", isOpen: list.isPassedOpen) { model.togglePassed() }
+                            .help("最近 24 小时里全部通过的会话")
+                        ForEach(list.passedSections) { section in
+                            GroupTitle(title: section.group.title, detail: section.group.detail)
+                            rows(section.entries)
+                        }
                     }
                 }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if list.hiddenWaitingCount > 0 {
+                Rule()
+                Button { model.show(only: nil) } label: {
+                    Text("别的会话还有 \(list.hiddenWaitingCount) 份等你批").font(.system(size: 12)).foregroundStyle(Palette.text)
+                        .padding(.horizontal, 18).padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("显示全部会话")
+            }
         }
         .background(Palette.window)
+    }
+
+    private func rows(_ entries: [QueueEntry]) -> some View {
+        ForEach(entries) { entry in
+            SidebarRow(text: entry.name, detail: entry.detail, isChanged: entry.isChanged,
+                       isSelected: entry.id == model.currentID) { model.select(entry) }
+        }
+    }
+}
+
+/// 只看某一个会话。标题可能一样，所以带上工具和项目。
+struct FilterMenu: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let list = model.list
+        Menu {
+            Picker("只看哪个会话", selection: Binding(get: { list.filter }, set: { model.show(only: $0) })) {
+                Text("全部会话").tag(String?.none)
+                ForEach(list.active) { group in
+                    Text("\(group.title) · \(group.detail)" + (group.waitingCount > 0 ? "（\(group.waitingCount) 份等你批）" : ""))
+                        .tag(String?.some(group.id))
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Text(list.active.first { $0.id == list.filter }?.title ?? "全部会话")
+                .font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
+        }
+        .menuStyle(.borderlessButton)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .help("只看某一个会话的文件")
+        .accessibilityLabel("按会话筛选")
+    }
+}
+
+/// 收起或展开已通过的。
+struct FoldButton: View {
+    let title: String
+    let isOpen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).frame(width: 10)
+                Text(title).font(.system(size: 12))
+            }
+            .foregroundStyle(Palette.muted)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOpen ? "已展开" : "已收起")
     }
 }
 
