@@ -8,7 +8,7 @@ let usage = """
   vermilion open <文件>
   vermilion wait <会话ID>
   vermilion mcp
-  vermilion setup [status | connect | disconnect] [claude | agy | 目录]
+  vermilion setup [status | connect | disconnect] [claude | agy]
   vermilion setup app
 
 review  打开 Vermilion 请用户审阅，一直等到有结论。可以写几份文件，一起审
@@ -17,7 +17,6 @@ open    只打开阅读，不等待
 wait    等用户在这次审阅里补意见，来了就输出并退出。由 Claude Code 放在后台运行
 mcp     作为 MCP 服务运行，由 Claude Code 等工具启动，不用手动运行
 setup   查看、接入或撤销 Claude Code 和 AGY，和应用里的「接入命令行工具」是同一回事。不写哪个就是两个都要。
-        用 CLAUDE_CONFIG_DIR 另开的 Claude Code 写它的目录，例如 ~/.claude-work。不写时，查看和撤销包括它们，接入不包括
         setup app 只把应用放进 /Applications
 
 退出码：0 有结论，1 运行错误，2 参数错误，3 还没有结论
@@ -196,12 +195,8 @@ func setup(_ arguments: [String]) throws {
     let setup = Setup(bundle: bundle)
     let action = arguments.first ?? "status"
     let names = arguments.dropFirst()
-    // 没点名就不去动另开的 Claude Code；撤销要全部撤干净。
-    let tools = names.isEmpty ? (action == "connect" ? CLITool.standard : setup.tools) : names.compactMap(setup.tool)
+    let tools: [CLITool] = names.isEmpty ? CLITool.allCases : names.compactMap { CLITool(rawValue: $0) }
     guard ["status", "connect", "disconnect"].contains(action) || action == "app" && names.isEmpty, names.isEmpty || tools.count == names.count else {
-        if let unknown = names.first(where: { setup.tool(named: $0) == nil }), ["status", "connect", "disconnect"].contains(action) {
-            fail("找不到 \(unknown)。能写 claude、agy，或者用户文件夹里另开的 Claude Code 的目录（里面有 .claude.json）", code: 2)
-        }
         fail(usage, code: 2)
     }
     if action == "status" {
@@ -227,7 +222,6 @@ func setup(_ arguments: [String]) throws {
     if connecting {
         print("\n接好了。新开一个 \(tools.map(\.command).joined(separator: " 或 "))，输入 /mcp，看到 vermilion 已连接就行。")
         print("已经开着的会话不受影响，重新打开后才能用 Vermilion。")
-        tools.compactMap(\.note).forEach { print($0) }
     } else {
         print("\n已撤销。应用还在 \(setup.app.path)，不想要就拖进废纸篓。")
         print("批注记录还在 ~/Library/Application Support/Vermilion，要不要删由你决定。")
@@ -242,9 +236,7 @@ do {
     case "wait": try wait(Array(arguments.dropFirst()))
     case "open": try open(Array(arguments.dropFirst()))
     case "mcp":
-        // 另开的 Claude Code 登记时带着自己的目录，见 Setup。
-        if arguments.count == 3, arguments[1] == "--config-dir" { setenv("CLAUDE_CONFIG_DIR", arguments[2], 1) }
-        else if arguments.count != 1 { fail(usage, code: 2) }
+        guard arguments.count == 1 else { fail(usage, code: 2) }
         mcp()
     case "setup":
         // 等用户按回车时，Control-C 要能直接停下。
