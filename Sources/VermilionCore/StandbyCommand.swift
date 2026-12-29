@@ -34,7 +34,7 @@ extension LiveWait {
         switch try run(session, store: store, isCancelled: isCancelled, isSuperseded: { false }) {
         case .cancelled, .superseded: return nil
         case .comments(let batch): return ResultText.format(batch, session: (try? store.session(id: session.id)) ?? session)
-        case .finished(let result): return ResultText.format(result, leftover: store.unanswered(session), session: session)
+        case .finished(let result): return ResultText.format(result, leftover: store.leftover(session), session: session)
         }
     }
 }

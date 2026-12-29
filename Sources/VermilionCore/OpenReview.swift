@@ -231,6 +231,8 @@ public final class OpenReview {
             guard waiter?.isConnected(now: now) == true else {
                 return passed + "\(name) 已断开，" + (isLive ? kept : "批注会保留")
             }
+            let working = live.states.filter { $0 == .working }.count      // 交给了后台分身
+            if working > 0 { return passed + "\(name) 在后台处理 \(working) 条，可以接着批" }
             if isStandby { return "已全部通过 · \(name) 在后台待命，想到什么还能接着批" }
             return "\(name) 在等你" + (session.request.note.map { " · \($0)" } ?? "")
         case .approved:

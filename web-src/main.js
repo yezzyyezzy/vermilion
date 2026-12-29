@@ -273,7 +273,7 @@ function itemCard(item) {
 
 const isSent = (item) => item.thread?.said.length > 0;
 const canEditNote = (item) => canComment() && !isSent(item) && item.kind !== "delete";
-const STATES = { held: () => "还没送出", queued: () => "已送出，排队中", working: () => `${client} 正在处理…`, unanswered: () => `${client} 漏掉了这条，回复一句就会再送` };
+const STATES = { held: () => "还没送出", queued: () => "已送出，排队中", working: () => `${client} 正在处理…`, taken: () => `${client} 已取走，还没回应`, unanswered: () => `${client} 漏掉了这条，回复一句就会再送` };
 
 /** 第一句就是批注本身，已经在卡片上了，这里接着放后面的来回和现在的状态。 */
 function discussion(card, item) {

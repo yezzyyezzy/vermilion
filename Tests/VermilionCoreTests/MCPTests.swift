@@ -204,6 +204,36 @@ private final class Client: @unchecked Sendable {
         #expect(try LiveWait.text(session, store: c.box.store, isCancelled: { false })?.contains("批注：一") == true)
     }
 
+    /// 慢的交给分身：主会话接着收后面的，分身只交回应，不取走别的批注。
+    @Test func slowCommentsGoToABackgroundAgent() throws {
+        c.call(1, "request_review", ["path": try c.box.write("a.md", "原")])
+        let session = try c.session()
+        try say(session, 1, "慢"); try say(session, 2, "快")
+        _ = try c.text(1)
+        if c.box.store.replies(session).deliveries.count < 2 { _ = try c.box.store.take(session, includesStale: false) }
+        c.call(2, "reply_and_wait", ["session_id": session.id, "replies": answer(2), "background": ["a1"]])
+        for _ in 0..<200 where c.box.store.waiter(session)?.waiting != true { usleep(10_000) }
+        #expect(c.count == 1)                                  // 没有把 a1 又送一遍
+        try say(session, 3, "后来的")
+        let next = try c.text(2).0
+        #expect(next.contains("[a3]") && !next.contains("[a1]"))
+        c.call(3, "reply_and_wait", ["session_id": session.id, "replies": answer(3)])
+        for _ in 0..<200 where c.box.store.waiter(session)?.waiting != true { usleep(10_000) }
+        c.call(4, "get_review", ["session_id": session.id])
+        #expect(try c.text(4).0.hasPrefix("a1 正由后台分身处理"))
+        c.call(5, "reply_and_wait", ["session_id": session.id, "replies": answer(1), "wait": false])
+        #expect(try c.text(5).0.hasPrefix("回应已经显示给用户。后台分身到这里就结束"))
+        #expect(c.box.store.unanswered(session).isEmpty)
+        try say(session, 4, "再来")
+        #expect(try c.text(3).0.contains("[a4]"))              // 主会话那次等待没有被抢走
+        c.call(6, "reply_and_wait", ["session_id": session.id, "replies": [], "background": ["a9"]])
+        #expect(try c.text(6).1)
+        c.call(7, "reply_and_wait", ["session_id": session.id, "replies": [], "background": ["a4"]])
+        for _ in 0..<200 where c.box.store.waiter(session)?.waiting != true { usleep(10_000) }
+        try c.box.store.save(ReviewResult(session, .approved), for: session)
+        #expect(try c.text(7).0.contains("交给后台分身的 a4 照常做完、回应，然后结束。\n除此以外，不要再改这些文件"))
+    }
+
     @Test func badArgumentsAreExplainedToTheModel() throws {
         let path = try c.box.write("a.md", "x")
         let bad: [[String: Any]] = [[:], ["path": "a.md"], ["path": "/none.md"], ["path": 3], ["paths": []], ["paths": ["a.md"]],
@@ -232,7 +262,8 @@ private final class Client: @unchecked Sendable {
         let session = try c.session()
         #expect(session.request.live)
         try say(session, 1, "一")
-        #expect(try c.text(1).0.hasPrefix("新批注 1 条，审阅还没结束。处理完调用 reply_and_wait，每条都要回应。\n会话：\(session.id)\n文件：\(path)"))
+        #expect(try c.text(1).0.hasPrefix("新批注 1 条，审阅还没结束。处理完调用 reply_and_wait，每条都要回应。\n会话：\(session.id)\n估计要一分钟以上的"))
+        #expect(try c.text(1).0.contains("\n文件：\(path)\n"))
         #expect(c.box.store.waiter(session)?.isServing(now: Date()) == true)
         c.call(2, "get_review", ["session_id": session.id])
         #expect(try c.text(2).0.hasPrefix("审阅还没结束，有 1 条批注没有回应"))
