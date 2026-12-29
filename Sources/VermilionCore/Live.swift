@@ -46,7 +46,22 @@ public struct ReplyLog: Codable, Equatable, Sendable {
     public var answers: [Answer] = []
     public var deliveredAt: Date?
     public var seenEdits = 0
+    /// 交给后台分身、还没回应的批注，键是批注编号。以前的记录里没有这一项。
+    public var handoffs: [String: Handoff]?
     public init() {}
+
+    public struct Handoff: Codable, Equatable, Sendable {
+        /// 登记它的 vermilion 服务。服务没了，分身也就没了。
+        public var pid: Int32
+        public var at: Date
+    }
+
+    /// 分身还在做的。服务退出了，或者一小时都没有回应，就当它没了，批注会再送一次。
+    public func handoff(_ id: String, now: Date = Date()) -> Handoff? {
+        guard let found = handoffs?[id], now.timeIntervalSince(found.at) < 3600,
+              kill(found.pid, 0) == 0 || errno == EPERM else { return nil }
+        return found
+    }
 
     public func deliveryCount(_ message: CommentMessage) -> Int { deliveries[String(message.seq)] ?? 0 }
     public func isAnswered(_ message: CommentMessage) -> Bool {
@@ -58,7 +73,8 @@ public struct ReplyLog: Codable, Equatable, Sendable {
 public enum ThreadState: Equatable, Sendable {
     case held                    // 还没送出
     case queued                  // 送出了，对方在忙，还没取走
-    case working                 // 对方取走了，正在处理
+    case working                 // 对方取走了，或者交给了后台分身，正在处理
+    case taken                   // 对方取走以后断开了，不知道还在不在做
     case answered(ReplyStatus)
     case unanswered              // 送过两次都没有回应
 }
@@ -86,6 +102,13 @@ extension SessionStore {
         return comments(session).messages.filter { !replies.isAnswered($0) }
     }
 
+    /// 还没回应的，分成要对方自己做的，和分身正在做的。
+    func leftover(_ session: Session, now: Date = Date()) -> (todo: [CommentMessage], background: [String]) {
+        let replies = replies(session), all = unanswered(session)
+        return (all.filter { replies.handoff($0.annotationId, now: now) == nil },
+                Set(all.map(\.annotationId)).filter { replies.handoff($0, now: now) != nil }.sorted())
+    }
+
     /// 全部文件都通过了，用户还没点「结束审阅」。对方照样在等，随时能补意见。
     public func isStandby(_ session: Session) -> Bool {
         guard session.request.live, !isFinished(session) else { return false }
@@ -103,12 +126,16 @@ extension SessionStore {
         guard !log.messages.isEmpty else { return nil }
         return try locked {
             var replies = replies(session)
+            // 分身在做的那条，用户又补的话也先留着：现在送出去，分身的回应会被当成连这句也答了。
             let messages = log.messages.filter {
-                !replies.isAnswered($0) && (includesStale || replies.deliveryCount($0) < SessionStore.maxDeliveries)
+                !replies.isAnswered($0) && replies.handoff($0.annotationId, now: now) == nil && (includesStale || replies.deliveryCount($0) < SessionStore.maxDeliveries)
             }
             guard !messages.isEmpty else { return nil }
             let again = Set(messages.filter { replies.deliveryCount($0) > 0 }.map(\.seq))
-            for message in messages { replies.deliveries[String(message.seq), default: 0] += 1 }
+            for message in messages {
+                replies.deliveries[String(message.seq), default: 0] += 1
+                replies.handoffs?[message.annotationId] = nil
+            }
             let edited = log.userEdits != replies.seenEdits
             replies.seenEdits = log.userEdits
             replies.deliveredAt = now
@@ -117,9 +144,9 @@ extension SessionStore {
         }
     }
 
-    /// 编号有一个不对就一条都不记，让对方改正后整个重来。
-    func record(_ new: [Reply], for session: Session, now: Date = Date()) throws {
-        guard !new.isEmpty else { return }
+    /// 编号有一个不对就一条都不记，让对方改正后整个重来。background 是交给后台分身的批注编号。
+    func record(_ new: [Reply], background: [String] = [], for session: Session, now: Date = Date()) throws {
+        guard !new.isEmpty || !background.isEmpty else { return }
         let messages = comments(session).messages
         try locked {
             var log = replies(session)
@@ -130,6 +157,15 @@ extension SessionStore {
                 if let previous = log.answers.last(where: { $0.reply.annotationId == reply.annotationId }),
                    previous.seq == last, previous.reply == reply { continue }
                 log.answers.append(.init(seq: last, reply: reply, at: now))
+                log.handoffs?[reply.annotationId] = nil
+            }
+            for id in background {
+                let delivered = messages.filter { $0.annotationId == id && log.deliveryCount($0) > 0 }
+                guard let last = delivered.max(by: { $0.seq < $1.seq }) else { throw VermilionError.annotationNotFound(id) }
+                // 分身手快，已经回应了；或者上次就登记过。
+                if log.isAnswered(last) || log.handoff(id, now: now) != nil { continue }
+                log.handoffs = log.handoffs ?? [:]
+                log.handoffs?[id] = .init(pid: getpid(), at: now)
             }
             try JSONFile.write(log, to: session.repliesURL)
         }
@@ -214,7 +250,8 @@ public final class LiveReview {
 
     /// 对方正在处理时，那一段先锁住，免得两边改到一处。太久没有回应就放开。
     func isLocked(_ id: String) -> Bool {
-        guard id != CommentMessage.wholeReview, thread(id).state == .working, let since = replies.deliveredAt else { return false }
+        guard id != CommentMessage.wholeReview, thread(id).state == .working,
+              let since = replies.handoff(id, now: now)?.at ?? replies.deliveredAt else { return false }
         return now.timeIntervalSince(since) < 180
     }
 
@@ -301,11 +338,14 @@ public final class LiveReview {
     private func state(_ last: CommentMessage?, _ answer: ReplyLog.Answer?) -> ThreadState {
         guard let last else { return .held }
         if replies.isAnswered(last), let answer { return .answered(answer.reply.status) }
+        if replies.handoff(last.annotationId, now: now) != nil { return .working }
         let count = replies.deliveryCount(last)
         // 送了两次，对方又回来等下一条，说明这条漏掉了。
         if count >= SessionStore.maxDeliveries, waiter?.isConnected(now: now) == true { return .unanswered }
-        // 对方取走以后断开了，回来时会再送一次。
-        return count > 0 && waiter?.isServing(now: now) == true ? .working : .queued
+        guard count > 0 else { return .queued }
+        if waiter?.isServing(now: now) == true { return .working }
+        // 漏掉的马上会再送一次；断开的，回来时再送。
+        return waiter?.isConnected(now: now) == true ? .queued : .taken
     }
 
     private func save(_ next: CommentLog) throws {

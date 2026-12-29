@@ -258,12 +258,18 @@ public final class MCPServer: @unchecked Sendable {
 
     private func replyAndWait(_ arguments: [String: Any], _ meta: [String: Any], _ cancellation: Cancellation) throws -> String? {
         guard let id = try string("session_id", arguments) else { throw VermilionError.system("缺少参数 session_id") }
-        let session = try store.session(id: id), replies = try replies(arguments)
-        try store.record(replies, for: session)
+        let session = try store.session(id: id), replies = try replies(arguments), background = try background(arguments)
+        try store.record(replies, background: background, for: session)
+        // 主会话照常在等，分身只交回应，不能把下一批批注取走。
+        if arguments["wait"] as? Bool == false {
+            // AGY 的分身不碰这个工具，来的总是主会话。
+            let agent = displayName(client: session.request.client) == "AGY" ? "" : "后台分身到这里就结束，不要再调用。"
+            return "回应已经显示给用户。\(agent)主会话如果没有别的等待在运行，调用 reply_and_wait 接着等，replies 传空数组。"
+        }
         if let origin = origin(session.request.client, meta) { try? store.update(origin, for: session) }
         // 没有带回应的调用照常等，那是命令用不了时的退路。
-        if !replies.isEmpty, let command = backgroundCommand(session) {
-            return try handOver(session, includesStale: false, "回应已经显示给用户。审阅还没结束，用户可能还会补意见。\n" + command)
+        if !replies.isEmpty || !background.isEmpty, let command = backgroundCommand(session) {
+            return try handOver(session, includesStale: false, (replies.isEmpty ? "已经记下交给分身的批注。" : "回应已经显示给用户。") + "审阅还没结束，用户可能还会补意见。\n" + command)
         }
         stopServing { $0.id == session.id }
         return try wait(session, includesStale: false, cancellation)
@@ -314,7 +320,7 @@ public final class MCPServer: @unchecked Sendable {
             return ResultText.format(result, resultPath: session.resultURL.path)
         }
         guard !store.comments(session).messages.isEmpty else { return ResultText.format(result, resultPath: session.resultURL.path) }
-        return ResultText.format(result, leftover: store.unanswered(session), session: session)
+        return ResultText.format(result, leftover: store.leftover(session), session: session)
     }
 
     private func getReview(_ arguments: [String: Any]) throws -> String {
@@ -331,6 +337,11 @@ public final class MCPServer: @unchecked Sendable {
             if let batch = try store.take(session, includesStale: true) {
                 return (["审阅还没结束，有 \(batch.messages.count) 条批注没有回应。处理完调用 reply_and_wait，接着等下一条。", "会话：\(session.id)"]
                     + ResultText.body(batch, session)).joined(separator: "\n")
+            }
+            let background = store.leftover(session).background
+            if !background.isEmpty {
+                return "\(background.joined(separator: "、")) 正由后台分身处理，不用再做。分身已经不在了，就自己处理，再用 reply_and_wait 回应。\n会话：\(session.id)\n"
+                    + (backgroundCommand(session) ?? "没有别的等待时，调用 reply_and_wait 接着等，replies 传空数组。")
             }
             if store.isStandby(session) {
                 return "用户已经全部通过，还没有结束审阅，可能会补意见。\n会话：\(session.id)\n"
@@ -370,6 +381,12 @@ public final class MCPServer: @unchecked Sendable {
         }
         guard let paths = value as? [String], !paths.isEmpty else { throw VermilionError.system("paths 要写成文件路径的列表") }
         return try paths.map(absolute)
+    }
+
+    private func background(_ arguments: [String: Any]) throws -> [String] {
+        guard let value = arguments["background"], !(value is NSNull) else { return [] }
+        guard let ids = value as? [String] else { throw VermilionError.system("background 要写成批注编号的列表") }
+        return ids
     }
 
     private func replies(_ arguments: [String: Any]) throws -> [Reply] {
@@ -430,13 +447,17 @@ public final class MCPServer: @unchecked Sendable {
                 "name": "reply_and_wait",
                 "description": """
                 把回应显示在用户的批注下面，然后接着等下一条批注。可能几秒就返回，也可能要几十分钟。\
-                先按批注把文件改好，再调用。返回「审阅结束」之前，每次处理完都要再调用它，否则用户后面的批注没人收。
+                先按批注把文件改好，再调用。返回「审阅结束」之前，每次处理完都要再调用它，否则用户后面的批注没人收。\
+                交给后台分身的批注写进 background，不用等它做完。分身做完后回应自己那条，wait 传 false。
                 """,
                 "inputSchema": [
                     "type": "object",
                     "properties": [
                         "session_id": string("会话 ID"),
-                        "replies": replySchema("对刚收到的每条批注各回一句，会原样显示给用户"),
+                        "replies": replySchema("对做完的每条批注各回一句，会原样显示给用户"),
+                        "background": ["type": "array", "items": ["type": "string"],
+                                       "description": "交给后台分身、还没做完的批注编号。它们不会重复送来，后面的批注照常送"] as [String: Any],
+                        "wait": ["type": "boolean", "description": "默认 true。只交回应、不等下一条时传 false：后台分身回应时，或者已经有别的等待在运行时"],
                     ],
                     "required": ["session_id", "replies"],
                 ],

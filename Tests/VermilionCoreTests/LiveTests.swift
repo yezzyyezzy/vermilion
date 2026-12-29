@@ -229,6 +229,36 @@ import Testing
         #expect(try box.store.take(session, includesStale: true)?.messages.count == 1)      // 对方重新来请求
     }
 
+    @Test func handedOffCommentsDoNotHoldUpTheRest() throws {
+        let open = try open([try box.write("a.md", "甲文第一句\n\n乙文第二句\n")]), session = open.session, start = Date()
+        let page = try show(open)
+        try note(open, page, "甲文第一句", "慢")
+        _ = try box.store.take(session, includesStale: false, now: start)
+        open.refreshReplies(now: start)
+        #expect(open.live.thread("a1").state == .taken)         // 取走以后没有心跳
+        try box.store.record([], background: ["a1"], for: session, now: start)
+        try box.store.heartbeat(session, waiting: true, now: start)
+        open.refreshReplies(now: start)
+        #expect(open.live.thread("a1").state == .working && open.live.isLocked("a1"))
+        #expect(open.status(now: start) == "Claude Code 在后台处理 1 条，可以接着批")
+        // 对这条又补了一句：等分身回应以后再送，不会算成已经答过。
+        try open.followUp("a1", "顺便短些")
+        try note(open, page, "乙文第二句", "快")
+        #expect(try box.store.take(session, includesStale: true, now: start)?.messages.map(\.text) == ["快"])
+        try box.store.record([reply("a1")], for: session, now: start)
+        #expect(try box.store.take(session, includesStale: false, now: start)?.messages.map(\.text) == ["顺便短些", "快"])
+
+        // 分身一小时没有回应，或者服务退出了，再送一次。
+        try box.store.record([reply("a2")], background: ["a1"], for: session, now: start)
+        #expect(try box.store.take(session, includesStale: false, now: start) == nil)
+        #expect(try box.store.take(session, includesStale: false, now: start.addingTimeInterval(3700))?.messages.map(\.text) == ["顺便短些"])
+        var log = box.store.replies(session)
+        log.handoffs = ["a1": .init(pid: 99_999_999, at: start)]
+        #expect(log.handoff("a1", now: start) == nil)
+        // 以前的记录里没有这一项，照样读得出来。
+        #expect(try JSONDecoder().decode(ReplyLog.self, from: Data(#"{"schemaVersion":3,"deliveries":{},"answers":[],"seenEdits":0}"#.utf8)).handoffs == nil)
+    }
+
     @Test func sentCommentsCannotBeChangedOnlyWithdrawnInTime() throws {
         let open = try open([try box.write("a.md", "甲文第一句\n")])
         let page = try show(open)

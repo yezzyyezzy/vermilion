@@ -33,7 +33,18 @@ public enum ResultText {
     /// 实时送出的一批批注。
     static func format(_ batch: LiveBatch, session: Session) -> String {
         (["新批注 \(batch.messages.count) 条，审阅还没结束。处理完调用 reply_and_wait，每条都要回应。", "会话：\(session.id)"]
-            + body(batch, session)).joined(separator: "\n")
+            + delegation(session) + body(batch, session)).joined(separator: "\n")
+    }
+
+    /// 一条很慢时，用户后面写的都在等。只有这两个工具有后台分身。
+    static func delegation(_ session: Session) -> [String] {
+        let how: String
+        switch displayName(client: session.request.client) {
+        case "Claude Code": how = "用 Agent 工具交给后台分身（subagent_type 设为 fork）去改和回应"
+        case "AGY": how = "用 invoke_subagent 交给后台子代理去查、拟改法，它不写文件，由你写入"
+        default: return []
+        }
+        return ["估计要一分钟以上的（查资料、跑命令、大段重写），\(how)；不等它，做完其余的就调用 reply_and_wait，把交出去的编号写进 background。小改和提问自己做，不要派。"]
     }
 
     static func body(_ batch: LiveBatch, _ session: Session) -> [String] {
@@ -47,14 +58,18 @@ public enum ResultText {
     }
 
     /// 实时审阅的结论。leftover 是还没处理的批注。
-    static func format(_ result: ReviewResult, leftover: [CommentMessage], session: Session) -> String {
+    static func format(_ result: ReviewResult, leftover: (todo: [CommentMessage], background: [String]), session: Session) -> String {
         var out = [result.outcome == .approved ? "审阅结束：通过" : "审阅结束：用户放弃了这次审阅，没有给出结论", "会话：\(session.id)"]
         if !result.overallComment.isEmpty { out.append("总体意见：\(result.overallComment)") }
-        if result.outcome == .approved, !leftover.isEmpty {
-            out += ["还有 \(leftover.count) 条批注没处理。改好就结束，不用再送审，也不用再调用 reply_and_wait。"]
-            out += list(leftover, again: [], session)
+        let todo = leftover.todo, background = leftover.background.joined(separator: "、")
+        if !background.isEmpty {
+            out.append(result.outcome == .approved ? "交给后台分身的 \(background) 照常做完、回应，然后结束。" : "交给后台分身的 \(background) 也停下。")
+        }
+        if result.outcome == .approved, !todo.isEmpty {
+            out += ["还有 \(todo.count) 条批注没处理。改好就结束，不用再送审，也不用再调用 reply_and_wait。"]
+            out += list(todo, again: [], session)
         } else {
-            out.append("不要再改这些文件，也不用再调用 reply_and_wait。")
+            out.append((result.outcome == .approved && !background.isEmpty ? "除此以外，" : "") + "不要再改这些文件，也不用再调用 reply_and_wait。")
         }
         return out.joined(separator: "\n")
     }

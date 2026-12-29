@@ -210,6 +210,7 @@ public final class DocumentController {
         case .held: state = "held"
         case .queued: state = "queued"
         case .working: state = "working"
+        case .taken: state = "taken"
         case .answered: state = "answered"
         case .unanswered: state = "unanswered"
         }
