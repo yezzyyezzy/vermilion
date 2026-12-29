@@ -3,7 +3,8 @@
 import { DOMSerializer, Fragment, Schema, Slice } from "prosemirror-model";
 import { Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
-import { highlight } from "./highlight.js";
+import { colorsOf, knownColors } from "./colors.js";
+import { invisibles } from "./invisible.js";
 
 export const codeSchema = new Schema({
   nodes: {
@@ -41,15 +42,19 @@ export function indexCode(doc) {
 const LIMIT = 500000;   // 再长就不上色，免得打字卡
 const colors = new PluginKey("colors");
 
-/** 整份一起认，跨行的注释和字符串才认得对，再拆到每一行。 */
+const CROWDED = 2000;   // 一行里的颜色比这还多，就不给这一行上色，不然显示起来很慢
+let last = null;         // 上次算好的 { language, lines: 每一行的文字 → 颜色 }
+
+/** 整份一起认，跨行的注释和字符串才认得对，再拆到每一行。还没算好就返回 null。 */
 function colorsByLine(doc) {
+  const { language } = doc.attrs, { text } = serializeCode(doc);
+  const spans = text.length > LIMIT ? [] : knownColors(text, language);
+  if (!spans) return null;
   const out = Array.from({ length: doc.childCount }, () => []);
-  const { text } = serializeCode(doc);
-  if (text.length > LIMIT) return out;
   const starts = [];
   let at = 0;
   doc.forEach((node) => { starts.push(at); at += node.content.size + 1; });
-  for (const span of highlight(text, doc.attrs.language)) {
+  for (const span of spans) {
     let low = 0, high = starts.length;
     while (low < high) { const mid = (low + high) >> 1; if (starts[mid] <= span.from) low = mid + 1; else high = mid; }
     for (let i = low - 1; i < starts.length && starts[i] < span.to; i++) {
@@ -57,6 +62,18 @@ function colorsByLine(doc) {
       if (from < to) out[i].push({ from, to, class: span.class });
     }
   }
+  last = { language, lines: new Map() };
+  doc.forEach((node, _pos, i) => {
+    if (out[i].length > CROWDED) out[i] = [];
+    last.lines.set(node.textContent, out[i]);
+  });
+  return out;
+}
+
+/** 颜色还没算好时，没改过的行先用上次的，免得对方每改一处就闪一下。 */
+function colorsForNow(doc) {
+  const same = last?.language === doc.attrs.language ? last.lines : null, out = [];
+  doc.forEach((node) => out.push(same?.get(node.textContent) ?? []));
   return out;
 }
 
@@ -65,13 +82,20 @@ function colorsByLine(doc) {
  * 颜色没变的行，编辑器自己比得出来，不会重画。
  */
 function recolor(doc) {
-  const spans = colorsByLine(doc), children = [];
+  const spans = colorsByLine(doc) ?? colorsForNow(doc), children = [];
   doc.forEach((node, pos, i) => {
-    if (!spans[i].length) return;
-    const local = spans[i].map((s) => Decoration.inline(s.from, s.to, { class: s.class })).sort((a, b) => a.from - b.from || a.to - b.to);
+    const odd = invisibles(node.textContent);
+    if (!spans[i].length && !odd.length) return;
+    const local = [...spans[i].map((s) => Decoration.inline(s.from, s.to, { class: s.class })),
+      ...odd.map((s) => Decoration.inline(s.from, s.to, { class: "odd", "data-code": s.label }))].sort((a, b) => a.from - b.from || a.to - b.to);
     children.push(pos, pos + node.nodeSize, new DecorationSet(local, []));
   });
   return new DecorationSet([], children);
+}
+
+function colorsReady(doc) {
+  const { text } = serializeCode(doc);
+  return text.length > LIMIT || knownColors(text, doc.attrs.language) !== undefined;
 }
 
 const colorPlugin = () => new Plugin({
@@ -81,22 +105,25 @@ const colorPlugin = () => new Plugin({
     apply: (tr, set) => tr.getMeta(colors) ?? set.map(tr.mapping, tr.doc),
   },
   props: { decorations(state) { return this.getState(state); } },
-  view() {
-    let timer = 0;
-    const wait = (view) => {
+  view(view) {
+    let timer = 0, gone = false;
+    const wait = (delay) => {
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (view.composing) { wait(view); return; }   // 输入法还在选字，先不碰
-        view.dispatch(view.state.tr.setMeta(colors, recolor(view.state.doc)).setMeta("addToHistory", false));
-      }, 150);
+      timer = setTimeout(async () => {
+        const { doc } = view.state, { text } = serializeCode(doc);
+        if (text.length <= LIMIT) await colorsOf(text, doc.attrs.language);
+        if (gone || view.state.doc !== doc) return;   // 又改了，等下一次
+        if (view.composing) { wait(150); return; }    // 输入法还在选字，先不碰
+        view.dispatch(view.state.tr.setMeta(colors, recolor(doc)).setMeta("addToHistory", false));
+      }, delay);
     };
+    if (!colorsReady(view.state.doc)) wait(0);
     return {
       update(view, before) {
         if (view.state.doc === before.doc) return;
-        // 换了一份文件时，初始状态已经上好色。
-        if (view.state.plugins === before.plugins) wait(view); else clearTimeout(timer);
+        wait(150);
       },
-      destroy() { clearTimeout(timer); },
+      destroy() { gone = true; clearTimeout(timer); },
     };
   },
 });

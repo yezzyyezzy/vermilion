@@ -6,11 +6,13 @@ import { Slice } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { EditorState, Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
-import { clipboardSerializer, plainText, restoreParagraph, tidy } from "./clipboard.js";
+import { clipboardSerializer, loadedImages, plainText, restoreParagraph, tidy } from "./clipboard.js";
 import { codeKeys, codePlugins, codeSchema } from "./code.js";
+import { colorsOf, knownColors } from "./colors.js";
 import { decorationSet } from "./decorate.js";
 import { draw, drawnDiagram, isDark, isDiagram, onThemeChange } from "./diagram.js";
-import { highlight, languageName } from "./highlight.js";
+import { languageName } from "./highlight.js";
+import { invisibles } from "./invisible.js";
 import { CJK, parse } from "./parse.js";
 import { schema } from "./schema.js";
 
@@ -91,6 +93,36 @@ function changeSet(doc, blocks, { changed, gone }, fresh) {
   return decorationSet(doc, list);
 }
 
+// ---- 源码里有、排版后看不到的行 ----
+
+const unseenLines = new PluginKey("unseen");
+const unseenPlugin = () => new Plugin({
+  key: unseenLines,
+  state: {
+    init: () => DecorationSet.empty,
+    apply: (tr, set) => tr.getMeta(unseenLines) ?? set.map(tr.mapping, tr.doc),
+  },
+  props: { decorations(state) { return this.getState(state); } },
+});
+
+function unseenNote(list) {
+  return () => {
+    const dom = document.createElement("div"), title = document.createElement("b");
+    dom.className = "unseen";
+    dom.contentEditable = "false";
+    title.textContent = "文件里还有这些内容，排版后不显示";
+    dom.append(title);
+    for (const { line, text } of list) {
+      const row = document.createElement("div");
+      row.textContent = `第 ${line} 行：${text}`;
+      const odd = invisibles(row.textContent);
+      if (odd.length) row.textContent += `（含隐藏字符 ${odd.map((s) => s.label).join("、")}）`;
+      dom.append(row);
+    }
+    return dom;
+  };
+}
+
 // ---- 对方正在处理的段落：先锁住，免得两边改到一处 ----
 
 const locks = new PluginKey("locks");
@@ -112,35 +144,56 @@ const lockPlugin = (onLocked) => new Plugin({
 
 // ---- 装饰：代码上色、中文着重号 ----
 
-const cache = new WeakMap(), colored = new Map();
-/** 重新排版后节点都是新的，代码大多没变，按内容记着就不用重新上色。 */
-function colorsFor(text, lang) {
-  const key = `${lang}\n${text}`;
-  if (!colored.has(key)) {
-    if (colored.size >= 3000) colored.clear();
-    colored.set(key, highlight(text, lang));
-  }
-  return colored.get(key);
-}
+const cache = new WeakMap();
+/** 要上色的代码块用什么语言，不用上色就是空的。 */
+const colorable = (node) => (node.type === nodes.code_block && node.content.size < 50000 ? node.attrs.info.split(/\s+/)[0] : "");
 function spansFor(node) {
   if (cache.has(node)) return cache.get(node);
-  const spans = [];
-  if (node.type === nodes.code_block) {
-    const lang = node.attrs.info.split(/\s+/)[0];
-    if (lang && node.content.size < 50000) spans.push(...colorsFor(node.textContent, lang));
-  } else {
-    node.forEach((child, offset) => {
-      if (child.isText && marks.em.isInSet(child.marks) && CJK.test(child.text)) spans.push({ from: offset, to: offset + child.nodeSize, class: "cjk" });
-    });
-  }
-  cache.set(node, spans);
+  const spans = [], lang = colorable(node);
+  const ready = lang ? knownColors(node.textContent, lang) : [];
+  spans.push(...(ready ?? []));
+  node.forEach((child, offset) => {
+    if (!child.isText) return;
+    if (marks.em.isInSet(child.marks) && CJK.test(child.text)) spans.push({ from: offset, to: offset + child.nodeSize, class: "cjk" });
+    for (const s of invisibles(child.text)) spans.push({ from: offset + s.from, to: offset + s.to, class: "odd", code: s.label });
+  });
+  if (ready) cache.set(node, spans);   // 颜色还在算的，先不记
   return spans;
 }
 
+const styles = new PluginKey("styles");
 const stylePlugin = () => new Plugin({
+  key: styles,
+  view(view) {
+    let timer = 0, gone = false;
+    const asked = new Set();   // 正在算的代码，几段陆续算好时合起来更新一次
+    const refresh = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (gone) return;
+        if (view.composing) { refresh(); return; }   // 输入法还在选字，先不碰
+        view.dispatch(view.state.tr.setMeta(styles, style(view.state.doc)).setMeta("addToHistory", false));
+      }, 30);
+    };
+    const ask = () => view.state.doc.descendants((node) => {
+      const lang = colorable(node), text = lang && node.textContent, key = `${lang}\n${text}`;
+      if (lang && !asked.has(key) && !knownColors(text, lang)) {
+        asked.add(key);
+        colorsOf(text, lang).then(() => { asked.delete(key); if (!gone) refresh(); });
+      }
+      return !node.isTextblock;
+    });
+    ask();
+    return {
+      update(_view, before) { if (view.state.doc !== before.doc) ask(); },
+      destroy() { gone = true; clearTimeout(timer); },
+    };
+  },
   state: {
     init: (_config, state) => style(state.doc),
     apply(tr, set) {
+      const ready = tr.getMeta(styles);
+      if (ready) return ready;
       if (!tr.docChanged) return set;
       // 只重算碰到的块。
       let next = set.map(tr.mapping, tr.doc), from = tr.doc.content.size, to = 0;
@@ -161,9 +214,9 @@ const stylePlugin = () => new Plugin({
 });
 
 function decorate(node, pos) {
-  const list = spansFor(node).map((s) => Decoration.inline(pos + 1 + s.from, pos + 1 + s.to, { class: s.class }));
-  const lang = node.type === nodes.code_block && node.attrs.info.split(/\s+/)[0];
-  if (lang) list.push(Decoration.node(pos, pos + node.nodeSize, { "data-lang": languageName(lang) ?? lang }));
+  const list = spansFor(node).map((s) => Decoration.inline(pos + 1 + s.from, pos + 1 + s.to, { class: s.class, ...(s.code && { "data-code": s.code }) }));
+  const [lang, ...more] = node.type === nodes.code_block ? node.attrs.info.split(/\s+/) : [];
+  if (lang) list.push(Decoration.node(pos, pos + node.nodeSize, { "data-lang": [languageName(lang) ?? lang, ...more].join(" ") }));
   return list;
 }
 function style(doc) {
@@ -389,7 +442,7 @@ function imageView({ imageSource, loadRemote, onLayout }) {
   return (node) => {
     const dom = document.createElement("span");
     dom.className = "image";
-    const { src, alt } = node.attrs;
+    const { src, alt, title } = node.attrs;
     const placeholder = (text) => {
       const box = document.createElement("span");
       box.className = "placeholder";
@@ -403,21 +456,26 @@ function imageView({ imageSource, loadRemote, onLayout }) {
       img.addEventListener("error", () => placeholder(`图片打不开：${alt || src}`));
       img.addEventListener("load", onLayout);
       img.src = url;
+      img.title = [alt, title, src.slice(0, 300)].filter(Boolean).join("\n");
       dom.replaceChildren(img);
     };
     const source = imageSource(src);
     if (source.url) show(source.url);
     else {
-      const box = placeholder(`网络图片：${alt || source.remote} `);
+      const box = placeholder(alt ? `网络图片：${alt}（${source.remote}） ` : `网络图片：${source.remote} `);
       const load = document.createElement("button");
       load.type = "button";
       load.textContent = "加载";
       load.addEventListener("mousedown", (e) => { e.preventDefault(); e.stopPropagation(); loadRemote(src); });
       box.append(load);
-      dom.addEventListener("loaded", (e) => (e.detail ? show(e.detail) : (box.firstChild.data = "图片加载失败 ")));
+      dom.addEventListener("loaded", (e) => {
+        if (!e.detail) { box.firstChild.data = "图片加载失败 "; return; }
+        loadedImages.add(src);
+        show(e.detail);
+      });
     }
     dom.dataset.src = src;
-    return { dom, ignoreMutation: () => true, stopEvent: (e) => e.type !== "dragstart", update: (n) => n.type === node.type && n.attrs.src === src && n.attrs.alt === alt };
+    return { dom, ignoreMutation: () => true, stopEvent: (e) => e.type !== "dragstart", update: (n) => n.type === node.type && n.attrs.src === src && n.attrs.alt === alt && n.attrs.title === title };
   };
 }
 
@@ -472,7 +530,7 @@ const markdownClipboard = new Plugin({
 });
 
 export function createEditor(place, { onTransaction, onOpenLink, onLocked, ...images }) {
-  const plugins = (kind) => [annotationPlugin(), changesPlugin(), lockPlugin(onLocked), ...(kind === codeSchema ? [...codePlugins(), keymap(codeKeys)]
+  const plugins = (kind) => [annotationPlugin(), changesPlugin(), unseenPlugin(), lockPlugin(onLocked), ...(kind === codeSchema ? [...codePlugins(), keymap(codeKeys)]
     : [stylePlugin(), diagramPlugin(), markdownClipboard, tableGuard, rules, keymap(keys)]), history(), keymap(historyKeys), keymap(baseKeymap)];
   let editable = false;
   const view = new EditorView(place, {
@@ -506,6 +564,15 @@ export function createEditor(place, { onTransaction, onOpenLink, onLocked, ...im
     showChanges(blocks, difference, fresh) {
       const { tr, doc } = view.state;
       view.dispatch(tr.setMeta(changes, changeSet(doc, blocks, difference, fresh)).setMeta("addToHistory", false));
+    },
+    /** list 来自 unseen()。同一处的几行放在一起。 */
+    showUnseen(list) {
+      const { tr, doc } = view.state, starts = [], groups = new Map();
+      doc.forEach((_node, pos) => starts.push(pos));
+      for (const item of list) groups.set(item.before, [...(groups.get(item.before) ?? []), item]);
+      const set = decorationSet(doc, [...groups].map(([before, lines]) =>
+        Decoration.widget(starts[before] ?? doc.content.size, unseenNote(lines), { side: -1, key: JSON.stringify(lines), ignoreSelection: true })));
+      view.dispatch(tr.setMeta(unseenLines, set).setMeta("addToHistory", false));
     },
     /** 锁住这几块，之前锁的放开。 */
     lock(blocks) {

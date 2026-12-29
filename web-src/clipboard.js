@@ -13,6 +13,10 @@ const CELL = "border: 1px solid #bbb; padding: 4px 8px";
 /** 相对路径和 #标题 在别处打不开，只当文字带出去。 */
 const isPortable = (url) => /^(https?|mailto):/i.test(url);
 
+/** 用户点过「加载」的网络图片。没点过的只当文字带出去，不然粘到别处，那边会自己去加载。 */
+export const loadedImages = new Set();
+const isShown = (src) => loadedImages.has(src) || /^data:image\//i.test(src);
+
 /** 只选了流程图的几行源码时，那几行没有画过图，照代码复制。 */
 const wholeDiagram = (node) => (isDiagram(node) ? drawnDiagram(node.textContent) : undefined);
 
@@ -54,7 +58,7 @@ export const clipboardSerializer = new ClipboardSerializer({
   list_item: (n) => (n.attrs.checked === null ? ["li", 0] : ["li", { "data-checked": String(n.attrs.checked), style: "list-style-type: none" }, 0]),
   table: (n) => ["table", { "data-aligns": JSON.stringify(n.attrs.aligns), style: "border-collapse: collapse" }, ["tbody", 0]],
   table_cell: (n) => [n.attrs.header ? "th" : "td", { style: `${CELL}; text-align: ${n.attrs.align ?? "left"}` }, 0],
-  image: ({ attrs: { src, alt, title } }) => (isPortable(src) || /^data:image\//i.test(src)
+  image: ({ attrs: { src, alt, title } }) => (isShown(src)
     ? ["img", { src, alt, title }]
     : ["span", { "data-src": src, "data-alt": alt, title }, `[图片：${alt || src}]`]),
   soft_break: (n) => ["span", n.attrs.cjk ? "" : " "],

@@ -2,6 +2,7 @@ import { compare } from "./diff.js";
 import { annotations, createEditor } from "./editor.js";
 import { formatFor } from "./formats.js";
 import { TextMap } from "./text.js";
+import { unseen } from "./unseen.js";
 
 const $ = (id) => document.getElementById(id);
 const article = $("doc"), margin = $("margin"), tools = $("tools"), plus = $("plus"), outline = $("outline"), news = $("news");
@@ -106,6 +107,15 @@ function report() {
   return { generation, text: map.text, blocks, headings };
 }
 
+/** 排版后看不到的行，在原处标出来。 */
+let unseenKey = "[]";
+function showUnseen() {
+  const list = format.name === "markdown" ? unseen(view.state.doc, origin) : [], key = JSON.stringify(list);
+  if (key === unseenKey) return;
+  unseenKey = key;
+  editor.showUnseen(list);
+}
+
 /** 输入法还在选字时先不存，不然会把拼音写进文件。 */
 function autosave() {
   if (view.composing) saveTimer = setTimeout(autosave, 800); else flush();
@@ -120,6 +130,7 @@ function flush() {
   const result = format.serialize(view.state.doc, origin);
   origin = format.index(view.state.doc, result);
   if (result.text === before) return;
+  showUnseen();
   version += 1;
   const positions = Object.fromEntries(items.filter((i) => !i.orphaned).map((i) => [i.id, [i.start, i.end]]));
   post({ type: "edited", ...report(), version, markdown: result.text, positions });
@@ -780,6 +791,29 @@ document.addEventListener("keydown", (e) => {
   if (e.key.length === 1 && e.key !== " ") tell(approved ? "这份已经通过，正文锁着。选中文字就能接着批；想自己改，点右上角的「撤回通过」" : "正文锁住了，免得和对方互相覆盖。想自己改，点右上角的「自己改」");
 });
 
+/** 这份文件排不了版：清空正文，什么都不让改。 */
+function giveUp() {
+  clearTimeout(saveTimer);
+  closeComposer();
+  docId = null;
+  dirty = live = false;
+  mode = "read";
+  setApproved(false);
+  items = earlier = [];
+  overall = past = activeId = null;
+  tools.hidden = plus.hidden = true;
+  document.body.dataset.mode = mode;
+  format = formatFor("");
+  const blank = format.parse("");
+  origin = format.index(blank.doc, blank);
+  editor.load(blank.doc, false);
+  map = new TextMap(blank.doc);
+  unseenKey = "[]";
+  drawCards();
+  drawOutline();
+  tell("这份文件排不了版，没有打开。文件没有改动");
+}
+
 // ---- 给 Swift 调用的接口 ----
 
 window.vermilion = {
@@ -797,21 +831,30 @@ window.vermilion = {
     if (keep) flush(); else if (same) { settle(); flush(); } else { if (composer?.replyTo) settle(); closeComposer(); dirty = false; }
     const place = same ? reading() : null, shown = map, cursor = keep ? caret() : null, hadTools = keep && !tools.hidden;
     if (docId && !same) places.set(docId, window.scrollY);
+    // 先全部读懂，再一起换上。中途出错时，不能留着上一份的正文，却当成这一份来存。
+    let nextFormat, parsed, nextOrigin;
+    try {
+      nextFormat = formatFor(next.docId);
+      parsed = nextFormat.parse(next.markdown);
+      nextOrigin = nextFormat.index(parsed.doc, parsed);
+      editor.load(parsed.doc, false);
+    } catch (error) { giveUp(); throw error; }
     ({ docId, generation, mode, isLive: live } = next);
     setApproved(next.isApproved);
-    format = formatFor(docId);
+    format = nextFormat;
+    origin = nextOrigin;
     document.body.dataset.mode = mode;
     document.body.dataset.format = format.name;
     version = 0;
     tools.hidden = plus.hidden = true;
-    const parsed = format.parse(next.markdown);
-    origin = format.index(parsed.doc, parsed);
     const before = same && mode !== "read" ? items : [];
     items = earlier = [];
     if (!same) overall = null;
     if (!same) activeId = null;
-    editor.load(parsed.doc, canEdit());
+    editor.setEditable(canEdit());
     map = new TextMap(parsed.doc);
+    unseenKey = "[]";
+    showUnseen();
     const latest = same ? compare(shown, map) : null;
     // 新位置由 Swift 端算好后送回来，这之前先靠着原来那一段。
     items = before.map((i) => ({ ...i, orphaned: true, isMoving: true, near: live && spot(i) ? carry(spot(i), shown, latest) : null }));

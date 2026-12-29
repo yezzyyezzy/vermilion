@@ -20,10 +20,10 @@ const NAMES = {
 /** 按文件名判断语言。认不出的返回扩展名，上色时发现不认识就不上色。 */
 export function languageOf(path) {
   const name = path.split("/").pop().toLowerCase();
-  if (NAMES[name] !== undefined) return NAMES[name];
+  if (Object.hasOwn(NAMES, name)) return NAMES[name];
   if (/^(\.env|dockerfile)\./.test(name)) return name[0] === "." ? "ini" : "dockerfile";
   const extension = /\.([^.]+)$/.exec(name)?.[1] ?? "";
-  return LANGUAGES[extension] ?? extension;
+  return Object.hasOwn(LANGUAGES, extension) ? LANGUAGES[extension] : extension;
 }
 
 export function formatFor(path) {

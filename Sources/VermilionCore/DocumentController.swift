@@ -98,6 +98,10 @@ public final class DocumentController {
         case .edited(let generation, let version, let markdown, let text, let blocks, let headings, let positions):
             guard let review, mode == .review || mode == .edit, let file = loaded?.file else { return nil }
             do {
+                // 这一份还没排好版，送来的不会是它的内容。
+                guard generation != loaded?.generation || generation == renderedGeneration else {
+                    throw VermilionError.system("这份文件没有排好版，刚才的改动没有写进去")
+                }
                 if generation != loaded?.generation || !MarkdownFile.isCurrent(file) {
                     // 对方同时改了这份文件。两边改的地方不挨着就都留下，网页按合并后的内容重新排版。
                     let merged = try merge(markdown, generation: generation)
