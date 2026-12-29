@@ -67,7 +67,7 @@ Mermaid 流程图直接画出来：
 
 用 `CLAUDE_CONFIG_DIR` 另开了一份 Claude Code 的（例如 `~/.claude-work`），接入窗口里会多列一行，单独点「接入」。它的登记、许可和技能说明都写在那个目录里，不影响默认的那份。目录要直接放在用户文件夹里，名字以点开头。在终端里写 `vermilion setup connect ~/.claude-work`。
 
-如果启动它的脚本带了 `--strict-mcp-config`，Claude Code 不会看那个目录里的登记。先接入，再在脚本里那个参数后面加上 `--mcp-config ~/.claude-work/.claude.json`。撤销后这一段留着也不影响启动。
+如果启动它的脚本带了 `--strict-mcp-config`，Claude Code 不会看那个目录里的登记。先接入，再在脚本里那个参数后面加上 `--mcp-config="$HOME/.claude-work/.claude.json"`。等号不能换成空格，不然后面跟着的提示词会被当成另一个配置文件。撤销后这一段留着也不影响启动。
 
 ## 不接入也能用
 

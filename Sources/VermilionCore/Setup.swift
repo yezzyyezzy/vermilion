@@ -22,7 +22,7 @@ public enum CLITool: Hashable, Sendable {
     /// 接好以后还要说的。启动时带了 --strict-mcp-config 的话，它不看自己目录里的登记（2.1.358 上实测，插件也一样），要用 --mcp-config 再指一次。
     public var note: String? {
         guard case .claudeCopy(let folder) = self else { return nil }
-        return "如果 /mcp 里没有 vermilion，看看启动它的命令有没有带 --strict-mcp-config。有的话，在后面加上 --mcp-config ~/\(folder)/.claude.json。"
+        return "如果 /mcp 里没有 vermilion，看看启动它的命令有没有带 --strict-mcp-config。有的话，在后面加上 --mcp-config=\"$HOME/\(folder)/.claude.json\"，等号不能换成空格。"
     }
 
     /// 接好以后让用户打开哪个。另开的那份怎么启动由用户自己定，只能说是哪个目录的。
