@@ -65,6 +65,10 @@ Mermaid 流程图直接画出来：
 
 喜欢终端的话，`/Applications/Vermilion.app/Contents/Helpers/vermilion setup connect` 做同样的事。
 
+用 `CLAUDE_CONFIG_DIR` 另开了一份 Claude Code 的（例如 `~/.claude-work`），接入窗口里会多列一行，单独点「接入」。它的登记、许可和技能说明都写在那个目录里，不影响默认的那份。目录要直接放在用户文件夹里，名字以点开头。在终端里写 `vermilion setup connect ~/.claude-work`。
+
+如果启动它的脚本带了 `--strict-mcp-config`，Claude Code 不会看那个目录里的登记。先接入，再在脚本里那个参数后面加上 `--mcp-config ~/.claude-work/.claude.json`。撤销后这一段留着也不影响启动。
+
 ## 不接入也能用
 
     /Applications/Vermilion.app/Contents/Helpers/vermilion review 报告.md
@@ -81,7 +85,7 @@ Mermaid 流程图直接画出来：
 
 - **应用自己不发送任何内容。** 唯一的联网是你点「加载」时去取那张网络图片。点文档里的链接，会用你的默认浏览器打开。
 - **批注和文档会在本机留一份。** 每次审阅，文档的副本、批注和对话都存在 `~/Library/Application Support/Vermilion`，只有你的账户能读。审完的留 30 天，过后在下一次新的送审时删掉；没审完的一直留着。
-- **会读两个工具的会话标题。** 用来在左侧分组，只读 `~/.claude` 和 `~/.gemini` 里的会话记录，只存在本机。
+- **会读两个工具的会话标题。** 用来在左侧分组，只读 `~/.claude`（或另开的那个配置目录）和 `~/.gemini` 里的会话记录，只存在本机。
 - **批注会交给 AI。** 你送出的批注会回到 Claude Code 或 AGY，它们怎么处理文档和批注，按各自的条款。
 
 ## 限制

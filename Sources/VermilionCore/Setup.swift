@@ -1,11 +1,38 @@
 import Foundation
 
 /// 能接入的命令行工具。
-public enum CLITool: String, CaseIterable, Sendable {
+public enum CLITool: Hashable, Sendable {
     case claude, agy
+    /// 用 CLAUDE_CONFIG_DIR 另开的一份 Claude Code，和默认的那份各有各的配置。值是用户文件夹里的目录名，例如 .claude-work。
+    case claudeCopy(String)
 
-    public var name: String { self == .claude ? "Claude Code" : "AGY" }
-    public var command: String { rawValue }
+    /// 总是列出来的两个。另开的那些见 `Setup.tools`。
+    public static let standard: [CLITool] = [.claude, .agy]
+
+    public var isCopy: Bool { if case .claudeCopy = self { return true } else { return false } }
+
+    public var name: String {
+        switch self {
+        case .claude: return "Claude Code"
+        case .agy: return "AGY"
+        case .claudeCopy(let folder): return "Claude Code（~/\(folder)）"
+        }
+    }
+
+    /// 接好以后还要说的。启动时带了 --strict-mcp-config 的话，它不看自己目录里的登记（2.1.358 上实测，插件也一样），要用 --mcp-config 再指一次。
+    public var note: String? {
+        guard case .claudeCopy(let folder) = self else { return nil }
+        return "如果 /mcp 里没有 vermilion，看看启动它的命令有没有带 --strict-mcp-config。有的话，在后面加上 --mcp-config ~/\(folder)/.claude.json。"
+    }
+
+    /// 接好以后让用户打开哪个。另开的那份怎么启动由用户自己定，只能说是哪个目录的。
+    public var command: String {
+        switch self {
+        case .claude: return "claude"
+        case .agy: return "agy"
+        case .claudeCopy(let folder): return "用 ~/\(folder) 的 Claude Code"
+        }
+    }
 }
 
 /// 把 Vermilion 接入 Claude Code 和 AGY，或者撤销。设置页和 `vermilion setup` 共用。
@@ -76,7 +103,33 @@ public struct Setup {
 
     // MARK: 状态
 
+    /// 标准的两个，加上在用户文件夹里找到的另开的 Claude Code。
+    public var tools: [CLITool] { CLITool.standard + claudeCopies() }
+
+    /// CLAUDE_CONFIG_DIR 指到别处时，Claude Code 把 .claude.json 也放进那个目录，凭这个认。
+    private func claudeCopies() -> [CLITool] {
+        let manager = FileManager.default
+        var seen: Set = [(try? resolveRealPath(home.appendingPathComponent(".claude").path)) ?? ""]
+        return ((try? manager.contentsOfDirectory(atPath: home.path)) ?? []).sorted().filter { name in
+            let folder = home.appendingPathComponent(name)
+            return name.hasPrefix(".") && name != ".claude"
+                && manager.fileExists(atPath: folder.appendingPathComponent(".claude.json").path)
+                && ["settings.json", "projects"].contains { manager.fileExists(atPath: folder.appendingPathComponent($0).path) }
+                && seen.insert((try? resolveRealPath(folder.path)) ?? folder.path).inserted      // 链到同一处的只算一个
+        }.map { .claudeCopy($0) }
+    }
+
+    /// 命令行里写的 claude、agy，或者另开的那份的目录：.claude-work、~/.claude-work、绝对路径都行。
+    public func tool(named raw: String) -> CLITool? {
+        if let known = CLITool.standard.first(where: { $0.command == raw }) { return known }
+        var path = raw
+        for prefix in ["~/", home.path + "/"] where path.hasPrefix(prefix) { path.removeFirst(prefix.count) }
+        while path.hasSuffix("/") { path.removeLast() }
+        return tools.first { $0 == .claudeCopy(path) }
+    }
+
     public func status(_ tool: CLITool) -> Status {
+        if tool.isCopy { return Status(isInstalled: true, state: state(tool)) }      // 有它的目录才会列出来
         // 从程序坞打开的应用拿不到终端里的 PATH，所以看常见的安装位置和它留下的文件夹。
         let places = ["\(home.path)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"].map { "\($0)/\(tool.command)" }
         let traces = tool == .claude ? [".claude.json", ".claude"] : [".gemini/antigravity-cli"]
@@ -118,7 +171,7 @@ public struct Setup {
 
     /// 没有一起换过来的工具还登记着旧应用时，旧应用要留着。看不懂配置时也留着。
     private func oldAppIsNeeded(besides tools: [CLITool]) -> Bool {
-        CLITool.allCases.filter { !tools.contains($0) }.contains { tool in
+        self.tools.filter { !tools.contains($0) }.contains { tool in
             guard let config = try? Config(parts(tool).server) else { return true }
             return config.value["mcpServers"]?[Self.oldName].map(isOurs) ?? false
         }
@@ -259,7 +312,7 @@ public struct Setup {
 
     private func parts(_ tool: CLITool) throws -> Parts {
         let folder = bundle.appendingPathComponent("Contents/Resources/integrations")
-            .appendingPathComponent(tool == .claude ? "claude-code" : "agy")
+            .appendingPathComponent(tool == .agy ? "agy" : "claude-code")
         func read(_ name: String) throws -> Data {
             do { return try Data(contentsOf: folder.appendingPathComponent(name)) } catch {
                 throw VermilionError.system("这份 Vermilion 不完整，缺少 \(name)。请重新编译。")
@@ -267,20 +320,27 @@ public struct Setup {
         }
         func json(_ name: String) throws -> JSONValue { try JSONText(Array(try read(name))).value }
         let skill = "skills/vermilion-review/SKILL.md"
-        let server = try json(tool == .claude ? "mcp.json" : "mcp_config.json")["mcpServers"]?["vermilion"]
-        guard let server, case .array(let rules)? = try json("settings.json")["permissions"]?["allow"] else {
+        let server = try json(tool == .agy ? "mcp_config.json" : "mcp.json")["mcpServers"]?["vermilion"]
+        guard var server, case .array(let rules)? = try json("settings.json")["permissions"]?["allow"] else {
             throw VermilionError.system("这份 Vermilion 不完整，登记内容不对。请重新编译。")
         }
-        let (serverFile, settingsFile, skillFile) = tool == .claude
-            ? (".claude.json", ".claude/settings.json", ".claude/" + skill)
-            : (".gemini/config/mcp_config.json", ".gemini/antigravity-cli/settings.json", ".gemini/config/" + skill)
+        if case .claudeCopy(let folder) = tool {
+            // 启动它的脚本可能会清掉 CLAUDE_CONFIG_DIR，服务就不知道自己是哪一份的，所以写进登记里。
+            server = server.setting(["args"], to: .array(["mcp", "--config-dir", home.appendingPathComponent(folder).path].map(JSONValue.string)))
+        }
+        let serverFile: String, settingsFile: String, skillFolder: String
+        switch tool {
+        case .claude: (serverFile, settingsFile, skillFolder) = (".claude.json", ".claude/settings.json", ".claude")
+        case .agy: (serverFile, settingsFile, skillFolder) = (".gemini/config/mcp_config.json", ".gemini/antigravity-cli/settings.json", ".gemini/config")
+        case .claudeCopy(let folder): (serverFile, settingsFile, skillFolder) = (folder + "/.claude.json", folder + "/settings.json", folder)
+        }
         return Parts(server: home.appendingPathComponent(serverFile), registration: server,
                      settings: home.appendingPathComponent(settingsFile), rules: rules.compactMap(\.text),
-                     skill: home.appendingPathComponent(skillFile), skillText: try read(skill),
-                     oldRules: tool == .claude ? ["mcp__zhupi__request_review", "mcp__zhupi__get_review"] : ["mcp(zhupi/*)"],
-                     oldSkill: home.appendingPathComponent(tool == .claude ? ".claude" : ".gemini/config")
+                     skill: home.appendingPathComponent(skillFolder).appendingPathComponent(skill), skillText: try read(skill),
+                     oldRules: tool == .agy ? ["mcp(zhupi/*)"] : ["mcp__zhupi__request_review", "mcp__zhupi__get_review"],
+                     oldSkill: home.appendingPathComponent(skillFolder)
                          .appendingPathComponent("skills/zhupi-review"),
-                     isLocked: tool == .claude)
+                     isLocked: tool != .agy)
     }
 
     private func isOurs(_ server: JSONValue) -> Bool {
