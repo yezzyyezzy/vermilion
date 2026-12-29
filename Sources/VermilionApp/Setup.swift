@@ -9,7 +9,7 @@ final class SetupModel: ObservableObject {
     struct Row: Identifiable {
         let tool: CLITool
         let status: Setup.Status
-        var id: String { tool.name }
+        var id: String { tool.rawValue }
     }
 
     @Published private(set) var rows: [Row] = []
@@ -28,12 +28,12 @@ final class SetupModel: ObservableObject {
     /// 第一次打开，或者更新应用后说明变旧了，就主动显示。
     var wantsAttention: Bool {
         !UserDefaults.standard.bool(forKey: Self.seenKey)
-            || Self.setup().tools.contains { Self.setup().status($0).state == .stale }
+            || CLITool.allCases.contains { Self.setup().status($0).state == .stale }
     }
 
-    /// 还没接好的，可以一起接。另开的 Claude Code 没接过的不算，要不要接由用户单独点。
+    /// 还没接好的，可以一起接。
     var unfinished: [CLITool] {
-        rows.filter { $0.status.isInstalled && ($0.status.state == .stale || $0.status.state == .off && !$0.tool.isCopy) }.map(\.tool)
+        rows.filter { $0.status.isInstalled && [.off, .stale].contains($0.status.state) }.map(\.tool)
     }
 
     func refresh() {
@@ -53,7 +53,7 @@ final class SetupModel: ObservableObject {
 
     private func update() {
         let setup = Self.setup()
-        rows = setup.tools.map { Row(tool: $0, status: setup.status($0)) }
+        rows = CLITool.allCases.map { Row(tool: $0, status: setup.status($0)) }
         canSwitch = setup.app.standardizedFileURL != Bundle.main.bundleURL.standardizedFileURL && !setup.needsAppCopy
     }
 
@@ -84,8 +84,7 @@ final class SetupModel: ObservableObject {
             switch result {
             case .success:
                 let names = tools.map(\.command).joined(separator: " 或 ")
-                let notes = tools.compactMap(\.note).map { "\n" + $0 }.joined()
-                done = connecting ? "接好了。新开一个 \(names)，输入 /mcp，看到 vermilion 已连接就行。已经开着的会话不受影响，重新打开后才能用 Vermilion。" + notes : "已撤销，新开的会话不会再连 Vermilion。应用和批注记录都还在。"
+                done = connecting ? "接好了。新开一个 \(names)，输入 /mcp，看到 vermilion 已连接就行。已经开着的会话不受影响，重新打开后才能用 Vermilion。" : "已撤销，新开的会话不会再连 Vermilion。应用和批注记录都还在。"
             case .failure(let error): problem = "\(error)"
             }
             update()
