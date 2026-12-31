@@ -273,7 +273,15 @@ function itemCard(item) {
 
 const isSent = (item) => item.thread?.said.length > 0;
 const canEditNote = (item) => canComment() && !isSent(item) && item.kind !== "delete";
-const STATES = { held: () => "还没送出", queued: () => "已送出，排队中", working: () => `${client} 正在处理…`, taken: () => `${client} 已取走，还没回应`, unanswered: () => `${client} 漏掉了这条，回复一句就会再送` };
+const STATES = { held: () => "还没送出", queued: () => "已送出，排队中", working: () => `${client} 正在处理`, taken: () => `${client} 已取走，还没回应`, unanswered: () => `${client} 漏掉了这条，回复一句就会再送` };
+
+/** 三个跳动的点，表示对方正在做。 */
+function dots() {
+  const node = el("span", "dots");
+  node.setAttribute("aria-hidden", "true");
+  node.append(el("i"), el("i"), el("i"));
+  return node;
+}
 
 /** 第一句就是批注本身，已经在卡片上了，这里接着放后面的来回和现在的状态。 */
 function discussion(card, item) {
@@ -285,7 +293,11 @@ function discussion(card, item) {
     node.classList.toggle("older", i < older.length);
     card.append(node);
   });
-  if (STATES[state] && !item.isDraft) card.append(el("div", `state ${state}`, STATES[state]()));
+  if (STATES[state] && !item.isDraft) {
+    const node = el("div", `state ${state}`, STATES[state]());
+    if (state === "working") node.prepend(dots());
+    card.append(node);
+  }
   if (state === "answered" && rest.at(-1)?.status === "question" && canComment()) card.append(button("回答", () => reply(item), "answer"));
 }
 

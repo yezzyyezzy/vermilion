@@ -139,7 +139,9 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--link); outl
 .card .fold { margin-top: 8px; color: var(--muted); }
 .card.active .fold, .card:not(.active) .older { display: none; }
 .card .state { margin-top: 8px; color: var(--muted); font-size: 12px; }
-.card .state.working { color: var(--c1); }
+.card .state.working { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 14px; }
+.dots { display: flex; flex: none; gap: 4px; }
+.dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--mark); }
 .card .answer { margin-top: 8px; padding: 4px 10px; border: 1px solid var(--edge); border-radius: 8px; }
 .card .answer:hover { background: var(--hover); }
 .said { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -200,6 +202,11 @@ td.changed::after, th.changed::after, pre.changed::after { left: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .fresh { animation: fresh 2.5s ease-out; }
   @keyframes fresh { from { background-color: var(--added); } }
+  /* 只动 transform，对方做很久也不会一直重画 */
+  .dots i { animation: hop 1.2s ease-in-out infinite; }
+  .dots i:nth-child(2) { animation-delay: .15s; }
+  .dots i:nth-child(3) { animation-delay: .3s; }
+  @keyframes hop { 0%, 60%, 100% { transform: translateY(2px); } 30% { transform: translateY(-3px); } }
 }
 #news { position: fixed; z-index: 5; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 16px; background: var(--text); color: var(--paper); border-radius: 18px; box-shadow: var(--shadow); font-size: 14px; line-height: 20px; white-space: nowrap; }
 body:not([data-mode=review]) #tools [data-kind], body:not([data-mode=review]) #tools > i:last-of-type { display: none; }
