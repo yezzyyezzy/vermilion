@@ -232,9 +232,10 @@ const FOLDED = 6 * 20;   // 收起时每段最多 6 行，和 theme.css 一致
 const foldKey = (id) => `${docId}\n${id}`;
 const isOpen = (id) => folds.get(foldKey(id)) ?? id === activeId;
 
-/** 「展开」「收起」接在最后一段文字下面。内容不长时不显示，见 layout。 */
+/** 展开和收起的小箭头接在最后一段文字下面。内容不长时不显示，见 layout。 */
 function addToggle(card, item) {
   const toggle = button("", () => fold(item.id, !isOpen(item.id)), "more");
+  toggle.innerHTML = '<svg viewBox="0 0 14 8" aria-hidden="true"><path d="M2 1.5l5 5 5-5"/></svg>';
   [...card.querySelectorAll(":scope > .text, :scope > .reply")].at(-1)?.after(toggle);
 }
 
@@ -255,7 +256,8 @@ function foldCards() {
     const toggle = card.querySelector(".more"), open = card.classList.contains("open");
     if (!toggle) return;
     toggle.hidden = !long[i];
-    toggle.textContent = open ? "收起" : "展开";
+    toggle.title = open ? "收起" : "展开";
+    toggle.setAttribute("aria-label", toggle.title);
     toggle.setAttribute("aria-expanded", open);
   });
 }

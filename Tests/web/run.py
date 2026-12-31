@@ -776,7 +776,7 @@ def test_fold_and_copy_cards():
     clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
     def copy(): clipboard.set_text("旧", -1); app.x("key", "ctrl+c"); app.pump(.2); return clipboard.wait_for_text()
     def go(x, y): app.x("mousemove", int(x), int(y))
-    toggle = lambda i="a1": app.js("const b = document.querySelector('.card[data-id=%s] .more'); return b.hidden ? null : b.textContent" % i)
+    toggle = lambda i="a1": app.js("const b = document.querySelector('.card[data-id=%s] .more'); return b.hidden ? null : b.title" % i)
     height = lambda i="a1": app.js("return document.querySelector('.card[data-id=%s]').offsetHeight" % i)
     box = lambda s: app.js("const r = document.querySelector(%s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]" % json.dumps(s))
     app.drag("一次迁完"); app.note("short"); app.x("key", "Return"); ai.receive(app)
