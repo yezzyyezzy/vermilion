@@ -126,9 +126,14 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--link); outl
 .card .label { color: var(--muted); }
 .card .label.done { color: var(--c1); }
 .card .text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.card:not(.active) .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 15; overflow: hidden; }
-.card .more { display: none; color: var(--muted); }
-.card.long .more { display: block; }
+.card:not(.open) :is(.text, .said) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+/* 卡片比窗口高时，「收起」贴着窗口底边，不用滚到最后 */
+.card .more { position: sticky; bottom: 0; display: block; width: 100%; padding-top: 6px; background: var(--card); color: var(--muted); text-align: left; }
+.card .more[hidden] { display: none; }
+.card .more:hover, .card .fold:hover { color: var(--text); }
+/* 从卡片里开始拖才能选中卡片里的字，在正文里全选或拖过来时不会带上 */
+.card :is(.text, .said, .quote) { cursor: text; }
+.picking .card :is(.text, .said, .quote) { user-select: text; -webkit-user-select: text; }
 .card .quote { color: var(--muted); overflow-wrap: anywhere; }
 .card .quote.cut { text-decoration: line-through var(--mark); }
 .card .reply { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -136,8 +141,8 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--link); outl
 .reply .avatar { background: var(--muted); }
 .reply.question .when { color: var(--text); font-weight: 500; }
 .reply.mine .avatar { background: var(--mark); }
-.card .fold { margin-top: 8px; color: var(--muted); }
-.card.active .fold, .card:not(.active) .older { display: none; }
+.card .fold { display: block; margin-top: 8px; color: var(--muted); }
+.card.open .fold, .card:not(.open) .older { display: none; }
 .card .state { margin-top: 8px; color: var(--muted); font-size: 12px; }
 .card .state.working { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 14px; }
 .dots { display: flex; flex: none; gap: 4px; }

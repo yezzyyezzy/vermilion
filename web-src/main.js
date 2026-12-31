@@ -26,6 +26,8 @@ let overall = null;      // 对整篇的意见，和批注一样能来回说
 let waiting = 0;         // 用户正忙着，过一会儿再换上新内容
 let lockTimer = 0, locked = "";
 const unsaid = new Map();   // 写了一半、还没发出的回复，按文件和批注记着
+const folds = new Map();    // 用户自己点过展开或收起的卡片，true 是展开；没点过的，选中时展开
+let picking = null;         // 正在哪张卡片里拖着选字
 let plusBlock = null;
 
 const el = (tag, className, text) => {
@@ -203,12 +205,13 @@ function earlierCard(item) {
     if (LABELS[item.kind]) card.append(el("div", "label", LABELS[item.kind]));
     if (item.moved && item.near) card.append(el("div", "label done", "原文已改"));
     if (item.moved || item.kind === "delete") card.append(quoteOf(item));
-    if (item.text) card.append(el("div", "text", item.text), el("div", "more", "展开"));
+    if (item.text) card.append(el("div", "text", item.text));
   }
   for (const { status, message } of item.replies) {
     card.append(line({ status, text: message }, ANSWERS[status]));
   }
   if (!item.replies.length) card.append(el("div", "reply label", `${client} 没有回应这条`));
+  addToggle(card, item);
   return card;
 }
 
@@ -223,8 +226,97 @@ function quoteOf(item) {
   return el("div", item.kind === "delete" ? "quote cut" : "quote", quote);
 }
 
+// ---- 长内容收起和展开 ----
+
+const FOLDED = 6 * 20;   // 收起时每段最多 6 行，和 theme.css 一致
+const foldKey = (id) => `${docId}\n${id}`;
+const isOpen = (id) => folds.get(foldKey(id)) ?? id === activeId;
+
+/** 「展开」「收起」接在最后一段文字下面。内容不长时不显示，见 layout。 */
+function addToggle(card, item) {
+  const toggle = button("", () => fold(item.id, !isOpen(item.id)), "more");
+  [...card.querySelectorAll(":scope > .text, :scope > .reply")].at(-1)?.after(toggle);
+}
+
+function fold(id, open) {
+  folds.set(foldKey(id), open);
+  layout();
+  // 从很长的卡片底下收起，卡片会缩到视口上面去，把它带回来。
+  const { top } = margin.querySelector(`.card[data-id="${CSS.escape(id)}"]`).getBoundingClientRect();
+  if (!open && top < 0) window.scrollBy({ top: top - 60, behavior: "instant" });
+}
+
+/** 按收起还是展开摆好每张卡片。先全改完再量高度，卡片多时才不卡。 */
+function foldCards() {
+  const cards = [...margin.querySelectorAll(".card")];
+  for (const card of cards) card.classList.toggle("open", isOpen(card.dataset.id));
+  const long = cards.map((card) => card.querySelector(".fold") !== null || [...card.querySelectorAll(".text, .said")].some((t) => t.scrollHeight > FOLDED + 2));
+  cards.forEach((card, i) => {
+    const toggle = card.querySelector(".more"), open = card.classList.contains("open");
+    if (!toggle) return;
+    toggle.hidden = !long[i];
+    toggle.textContent = open ? "收起" : "展开";
+    toggle.setAttribute("aria-expanded", open);
+  });
+}
+
+// ---- 选中和复制卡片里的字 ----
+
+const WORDS = ["text", "said", "quote"], WORDS_IN_CARD = WORDS.map((c) => `.card .${c}`).join();
+const wordsAt = (node) => (node?.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest?.(WORDS_IN_CARD);
+/** 一张卡片里看得见的第一段和最后一段字。 */
+function wordsOf(card) {
+  const shown = [...card.querySelectorAll(WORDS_IN_CARD)].filter((w) => w.offsetHeight && w.firstChild);
+  return [shown[0]?.firstChild, shown.at(-1)?.firstChild];
+}
+
+/** 卡片里选中的字，没有是 null。 */
+function picked() {
+  const s = getSelection();
+  return s.rangeCount && !s.isCollapsed && margin.contains(s.anchorNode) && !composer?.el.contains(s.anchorNode) ? s : null;
+}
+
+/** 卡片要重画：记下选中的是哪几个字，返回的函数在新卡片上照样选中。 */
+function keepPicked() {
+  const s = picked();
+  if (!s) return () => {};
+  const mark = (node, offset) => {
+    const words = wordsAt(node), card = words?.closest(".card"), name = WORDS.find((c) => words?.classList.contains(c));
+    return words && { id: card.dataset.id, name, index: [...card.querySelectorAll(`.${name}`)].indexOf(words), offset: node === words && offset ? words.textContent.length : offset };
+  };
+  const ends = [mark(s.anchorNode, s.anchorOffset), mark(s.focusNode, s.focusOffset)];
+  return () => {
+    const [a, b] = ends.map((m) => m && margin.querySelector(`.card[data-id="${CSS.escape(m.id)}"]`)?.querySelectorAll(`.${m.name}`)[m.index]?.firstChild);
+    if (a && b) s.setBaseAndExtent(a, Math.min(ends[0].offset, a.length), b, Math.min(ends[1].offset, b.length));
+    if (picking) picking = a?.parentElement.closest(".card") ?? null;
+  };
+}
+
+// 拖出卡片时只选到这张卡片的边上，不把正文和别的卡片也选进来。
+// 指针在正文上时，WebKit 会把选区一直拉到卡片开头，所以按指针的位置算，不看它选到了哪里。
+let pointer = { x: 0, y: 0 };
+function confine() {
+  const s = getSelection();
+  if (!picking?.contains(s.anchorNode)) return;
+  const box = picking.getBoundingClientRect(), { x, y } = pointer, [first, last] = wordsOf(picking);
+  if (!first || (x > box.left + 16 && x < box.right - 16 && y > box.top && y < box.bottom)) return;
+  const at = y < first.parentElement.getBoundingClientRect().top ? [first, 0]
+    : y > last.parentElement.getBoundingClientRect().bottom ? [last, last.length]
+    : [document.caretRangeFromPoint(Math.max(box.left + 17, Math.min(x, box.right - 17)), y)].map((r) => [r?.startContainer, r?.startOffset])[0];
+  if (picking.contains(at[0]) && (s.focusNode !== at[0] || s.focusOffset !== at[1])) s.extend(...at);
+}
+document.addEventListener("mousemove", (e) => { pointer = { x: e.clientX, y: e.clientY }; }, true);
+document.addEventListener("selectionchange", confine);
+margin.addEventListener("dragstart", (e) => e.preventDefault());
+margin.addEventListener("copy", (e) => {
+  const s = !e.target.closest?.("#composer") && picked();
+  if (!s) return;
+  e.clipboardData.setData("text/plain", s.toString().trim());   // 只要字，不带卡片的字体和颜色
+  e.preventDefault();
+});
+
 function drawCards() {
-  const focused = document.activeElement?.dataset?.id;
+  const focused = document.activeElement?.dataset?.id, pickAgain = keepPicked();
   for (const node of margin.querySelectorAll(".card, .orphans, .pin")) node.remove();
   const all = [...(overall ? [overall] : []), ...earlier, ...items], orphans = all.filter((i) => !spot(i));
   if (orphans.length) margin.append(el("div", "orphans", canComment() ? "原文已变，找不到位置" : "这些批注的原文已经改掉"));
@@ -234,7 +326,11 @@ function drawCards() {
     card.dataset.id = item.id;
     card.tabIndex = 0;
     card.classList.toggle("active", item.id === activeId);
-    card.addEventListener("click", () => activate(item.id, true));
+    card.addEventListener("click", (e) => {
+      // 刚拖着选完字；或者正在写东西，点字多半是要双击选词，输入框留着。
+      if (picked() || (composer && wordsAt(e.target))) return;
+      activate(item.id, true);
+    });
     card.addEventListener("keydown", (e) => cardKey(e, card, item));
     margin.append(card);
     if (spot(item)) {
@@ -246,6 +342,7 @@ function drawCards() {
     }
     if (focused === item.id) card.focus({ preventScroll: true });
   }
+  pickAgain();
   layout();
 }
 
@@ -265,8 +362,9 @@ function itemCard(item) {
   if (LABELS[item.kind]) card.append(el("div", "label", LABELS[item.kind]));
   if (item.orphaned && item.near && !item.isMoving) card.append(el("div", "label done", "原文已改"));
   if (item.orphaned || item.kind === "delete") card.append(quoteOf(item));
-  if (item.text) card.append(el("div", "text", item.text), el("div", "more", "展开"));
+  if (item.text) card.append(el("div", "text", item.text));
   if (item.thread) discussion(card, item);
+  addToggle(card, item);
   card.addEventListener("dblclick", () => { if (canEditNote(item)) edit(item); });
   return card;
 }
@@ -286,7 +384,7 @@ function dots() {
 /** 第一句就是批注本身，已经在卡片上了，这里接着放后面的来回和现在的状态。 */
 function discussion(card, item) {
   const { state, said: lines } = item.thread, rest = lines.slice(1), older = rest.slice(0, -2);
-  if (older.length) card.append(el("div", "fold", `还有 ${older.length} 句`));
+  if (older.length) card.append(button(`还有 ${older.length} 句`, () => fold(item.id, true), "fold"));
   rest.forEach((l, i) => {
     const node = line(l, said(l));
     node.dataset.at = JSON.stringify({ at: l.at, status: l.status });
@@ -316,7 +414,15 @@ function reply(item) {
 }
 
 function cardKey(e, card, item) {
-  if (e.target !== card || e.metaKey || e.altKey) return;
+  if (e.target !== card) return;
+  if ((e.metaKey || e.ctrlKey) && e.key === "a") {   // 全选只选这张卡片
+    const [first, last] = wordsOf(card);
+    margin.classList.add("picking");
+    if (first) getSelection().setBaseAndExtent(first, 0, last, last.length);
+    e.preventDefault();
+    return;
+  }
+  if (e.metaKey || e.altKey) return;
   const move = { ArrowDown: "nextElementSibling", ArrowUp: "previousElementSibling" }[e.key];
   if (move) {
     let next = card[move];
@@ -337,6 +443,7 @@ function layout() {
   const pageTop = narrow ? -window.scrollY : margin.getBoundingClientRect().top;
   // 回复框跟着它那张卡片，两个当一个排。
   const box = composer?.replyTo && composer.el, host = box && margin.querySelector(`.card[data-id="${CSS.escape(composer.replyTo)}"]`);
+  foldCards();
   const cards = [...margin.querySelectorAll(".card, .orphans, #composer")].filter((node) => node !== box).map((node) => {
     const target = node.id === "composer" ? composer : find(node.dataset.id);
     const box = target && spot(target) ? boxFor(spot(target)) : null;
@@ -359,10 +466,6 @@ function layout() {
       pin.style.left = `${article.getBoundingClientRect().right + 12}px`;
     }
     return;
-  }
-  for (const { node } of cards) {
-    const text = node.querySelector(".text");
-    if (text) node.classList.toggle("long", !node.classList.contains("active") && text.scrollHeight > text.clientHeight + 2);
   }
   cards.sort((a, b) => a.want - b.want);
   for (const c of cards) { c.node.style.left = "0"; c.height = c.node.offsetHeight + (c.node === host ? box.offsetHeight + 8 : 0); }
@@ -545,15 +648,21 @@ $("href").addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("mousedown", (e) => {
-  if (e.target.closest("#composer, #tools, #plus, #outline")) return;
+  // 展开、收起和选卡片里的字时，正在写的留着，可以边看边写、抄几个字过来。
+  if (e.target.closest("#composer, #tools, #plus, #outline, .more, .fold")) return;
+  const words = wordsAt(e.target);
+  picking = words?.closest(".card") ?? null;
+  margin.classList.toggle("picking", !!words);
   pressing = true;
   tools.hidden = true;
+  if (words) return;
   settle();
   if (canEdit() && !e.shiftKey && e.target.closest("#doc p, #doc h1, #doc h2, #doc h3, #doc h4, #doc h5, #doc h6, #doc td, #doc th, #doc pre, #doc .line")) editor.focusAt(e);
 }, true);
 document.addEventListener("mouseup", (e) => {
   if (!pressing) return;
   pressing = false;
+  if (picking) { confine(); picking = null; return; }
   setTimeout(() => {   // 等编辑器更新完选区
     showTools();
     const onDiagram = e.target.closest?.(".picture");
@@ -563,6 +672,9 @@ document.addEventListener("mouseup", (e) => {
     else if (activeId) activate(null, false);
   });
 });
+
+// 右键菜单打开后收不到 mouseup。
+document.addEventListener("contextmenu", () => { pressing = false; picking = null; });
 
 function itemAt(x, y) {
   const at = document.elementFromPoint(x, y)?.closest(".mark") && view.posAtCoords({ left: x, top: y });
