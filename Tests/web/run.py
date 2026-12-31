@@ -605,7 +605,8 @@ def test_live():
     def write(old, new): text = read(); assert old in text, old; open(path, "w").write(text.replace(old, new))
     app.drag("成本大约会下降"); app.note("give numbers"); app.x("key", "Return")
     got = ai.receive(app); assert "[a1]" in got and "批注：give numbers" in got, got
-    assert states() == ["Claude Code 正在处理…"], states()
+    assert states() == ["Claude Code 正在处理"], states()
+    assert app.js("return document.querySelectorAll('.card .state.working .dots i').length") == 3
     assert app.js("return [...document.querySelectorAll('.card .actions button')].map(b => b.textContent)") == ["回复"]
     app.shot("40-正在处理")
 
