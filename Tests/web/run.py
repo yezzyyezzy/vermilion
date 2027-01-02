@@ -337,8 +337,8 @@ def test_like_claude_docs():
     assert app.js("return document.querySelector('#composer') !== null"), "⌘⌥M 没有打开输入框"
     app.js("document.querySelector('#composer textarea').value = Array(30).fill('line').join('\\n')"); app.type("x"); app.x("key", "Return")
     app.until(lambda: len(app.js("return [...document.querySelectorAll('.card')]")) == 2, "第二条")
-    assert app.js("return document.querySelectorAll('.card.long').length") == 1
-    tall = app.js("return document.querySelector('.card.long').offsetHeight")
+    assert app.js("return document.querySelectorAll('.card .more:not([hidden])').length") == 1
+    tall = app.js("return document.querySelector('.card:has(.more:not([hidden]))').offsetHeight")
     app.shot("8-长批注")
     app.js("document.querySelector('.card').focus()"); app.x("key", "Down")
     assert app.js("return document.activeElement.dataset.id") == "a2"
@@ -767,6 +767,69 @@ def test_text():
     assert big[0] == "17.0625px" and big[2] == small[2], big
     assert not app.errors, app.errors
     app.close(); cli.terminate(); cli.wait()
+
+
+def test_fold_and_copy_cards():
+    """长批注和长回应能收起、展开，点过的一直记着；卡片里的字能选中复制，对方改文件、自己写回复都不打断。"""
+    path = os.path.join(WORK, "fold.md"); shutil.copy(os.path.join(ROOT, "samples/示例报告.md"), path)
+    ai = Agent(path); app = App(); app.start(ai.session, path)
+    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    def copy(): clipboard.set_text("旧", -1); app.x("key", "ctrl+c"); app.pump(.2); return clipboard.wait_for_text()
+    def go(x, y): app.x("mousemove", int(x), int(y))
+    toggle = lambda i="a1": app.js("const b = document.querySelector('.card[data-id=%s] .more'); return b.hidden ? null : b.title" % i)
+    height = lambda i="a1": app.js("return document.querySelector('.card[data-id=%s]').offsetHeight" % i)
+    box = lambda s: app.js("const r = document.querySelector(%s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]" % json.dumps(s))
+    app.drag("一次迁完"); app.note("short"); app.x("key", "Return"); ai.receive(app)
+    ai.reply(("a1", "done", "\n".join("第 %d 行，说明为什么这样改。" % i for i in range(1, 31)))); app.pump(.6); app.send({"poll": True}); app.pump(.3)
+    app.drag("成本大约会下降"); app.note("second"); app.x("key", "Return"); ai.receive(app)
+    assert toggle("a2") is None, "短的不该有展开"
+
+    # 没选中时收起，点「展开」不用先选中；选了别的卡片也不会自己收回去
+    app.js("vermilion.step(1)"); app.js("document.querySelector('.card[data-id=a2]').click()"); app.pump(.2)
+    folded = height(); assert toggle() == "展开" and folded < 300, (toggle(), folded)
+    app.shot("50-收起")
+    app.click(".card[data-id=a1] .more"); assert toggle() == "收起" and height() > folded + 400
+    app.shot("51-展开")
+    app.js("document.querySelector('.card[data-id=a2]').click()"); assert toggle() == "收起"
+    # 选中的卡片也能收起，再点它还是收起的
+    app.js("document.querySelector('.card[data-id=a1]').click()"); app.click(".card[data-id=a1] .more")
+    assert toggle() == "展开" and height() == folded
+    app.js("document.querySelector('.card[data-id=a1]').click()"); assert toggle() == "展开"
+
+    # 拖着选字：拖出卡片左边也只选到卡片里的字；选完不触发别的
+    said = box(".card[data-id=a1] .said")
+    go(said[0] + 1, said[1] + 10); app.x("mousedown", 1); go(said[0] + 60, said[1] + 30); go(said[0] - 150, said[1] + 50); go(said[0] - 151, said[1] + 50); app.x("mouseup", 1); app.pump(.2)
+    app.shot("52-选字")
+    assert copy() == "第 1 行，说明为什么这样改。\n第 2 行，说明为什么这样改。", clipboard.wait_for_text()
+    assert app.js("return document.getElementById('tools').hidden")
+    # 从批注拖到回应，中间的名字和时间不带上
+    text = box(".card[data-id=a1] .text")
+    go(text[0] + 1, text[1] + 10); app.x("mousedown", 1); go(text[0] + 40, text[1] + 12); go(said[2] - 5, said[1] + 10); go(said[2] - 6, said[1] + 10); app.x("mouseup", 1); app.pump(.2)
+    got = copy(); assert got.split() == ["short", "第", "1", "行，说明为什么这样改。"], got
+    # 对方这时改了文件，卡片重画，选中的还在
+    text = open(path).read(); open(path, "w").write(text.replace("## 一、背景", "新的一段。\n\n## 一、背景")); app.send({"poll": True}); app.pump(.5)
+    assert "新的一段" in app.js("return document.getElementById('doc').textContent") and copy() == got, clipboard.wait_for_text()
+    # 拖到一半卡片重画，接着拖还能选
+    said = box(".card[data-id=a1] .said"); go(said[0] + 1, said[1] + 10); app.x("mousedown", 1); go(said[0] + 60, said[1] + 12)
+    ai.reply(("a2", "done", "ok")); app.pump(.4); app.send({"poll": True}); app.pump(.3); assert "ok" in app.js("return document.querySelector('.card[data-id=a2]').textContent")
+    go(said[2] - 5, said[1] + 30); go(said[2] - 6, said[1] + 30); app.x("mouseup", 1); app.pump(.2)
+    assert copy() == "第 1 行，说明为什么这样改。\n第 2 行，说明为什么这样改。", clipboard.wait_for_text()
+    # 点一下字，选中的取消，⌘A 只选这张卡片
+    app.click(".card[data-id=a2] .text"); assert app.js("return getSelection().isCollapsed") and app.js("return document.querySelector('.card.active').dataset.id") == "a2"
+    app.x("key", "ctrl+a"); assert copy().split() == ["second", "ok"], clipboard.wait_for_text()
+
+    # 正在写回复时，展开和选字都不关掉输入框
+    app.js("[...document.querySelectorAll('.card[data-id=a1] .actions button')].find(b => b.textContent === '回复').click()"); app.type("half")
+    app.click(".card[data-id=a1] .more"); assert toggle() == "收起"
+    said = box(".card[data-id=a1] .said"); go(said[0] + 1, said[1] + 10); app.x("click", "--repeat", 3, "--delay", 60, 1); app.pump(.2)
+    assert copy() == "第 1 行，说明为什么这样改。" and app.js("return document.querySelector('#composer textarea').value") == "half"
+    # 从很长的卡片底下收起，卡片还在眼前
+    app.js("document.querySelector('.card[data-id=a1] .said').textContent += '\\n行'.repeat(80); dispatchEvent(new Event('resize')); scrollBy(0, 900)"); app.pump(.3)
+    more = box(".card[data-id=a1] .more"); assert 0 < more[1] and more[3] <= 861, more
+    app.shot("53-很长时收起贴底")
+    app.click(".card[data-id=a1] .more"); top = box(".card[data-id=a1]")[1]; assert 0 <= top < 860, top
+    assert not app.errors, app.errors
+    app.close(); ai.close()
 
 
 def test_narrow():
