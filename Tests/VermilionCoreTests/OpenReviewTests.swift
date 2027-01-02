@@ -158,7 +158,8 @@ import Testing
         try open.finish(.changesRequested)
         open.unlock()
         let generation = try #require(sent(open.current.load(force: true))["generation"] as? Int)
-        let page = render("甲文，自己改\n")
+        let before = render("甲文\n"), page = render("甲文，自己改\n")
+        _ = try open.current.handle(.rendered(generation: generation, text: before.text, blocks: before.blocks, headings: []))
         _ = try open.current.handle(.edited(generation: generation, version: 1, markdown: "甲文，自己改\n", text: page.text,
                                             blocks: page.blocks, headings: [], positions: [:]))
         open.checkChanges()
@@ -166,6 +167,21 @@ import Testing
         try box.write("a.md", "甲文，对方改\n")
         open.checkChanges()
         #expect(open.fileStatus(0) == "已改动")
+    }
+
+    /// 网页还没说这一份排好了，送来的改动不能写进去，另存一份。
+    @Test func refusesEditsBeforeRendering() throws {
+        let a = try box.write("a.md", "甲文\n")
+        let session = try box.store.open(path: a, client: "agy"), open = OpenReview(session: session, store: box.store)
+        let generation = try #require(sent(open.current.load(force: true))["generation"] as? Int)
+        let page = render("别的内容\n")
+        #expect(throws: VermilionError.self) {
+            try open.current.handle(.edited(generation: generation, version: 1, markdown: "别的内容\n", text: page.text,
+                                            blocks: page.blocks, headings: [], positions: [:]))
+        }
+        #expect(try MarkdownFile.load(a).text == "甲文\n")
+        let kept = try FileManager.default.contentsOfDirectory(atPath: session.directory.path).filter { $0.hasPrefix("unsaved-") }
+        #expect(kept.count == 1)
     }
 
     private func sent(_ call: WebCall?) throws -> [String: Any] {

@@ -59,7 +59,7 @@ export const schema = new Schema({
     link: { attrs: { href: {}, title: { default: null }, kind: { default: "" } }, inclusive: false,
       parseDOM: [{ tag: "a[href], span[data-href]",
         getAttrs: (d) => ({ href: d.dataset.href ?? d.getAttribute("href"), title: d.title || null, kind: d.dataset.kind ?? "" }) }],
-      toDOM: (m) => ["a", { "data-href": m.attrs.href, title: "按住 ⌘ 点按打开" }, 0] },
+      toDOM: ({ attrs: { href, title } }) => ["a", { "data-href": href, title: [title, href, "按住 ⌘ 点按打开"].filter(Boolean).join("\n") }, 0] },
     em: { attrs: { markup: { default: "*" } }, parseDOM: [{ tag: "i" }, { tag: "em" }], toDOM: () => ["em", 0] },
     strong: { attrs: { markup: { default: "**" } }, parseDOM: [{ tag: "b" }, { tag: "strong" }], toDOM: () => ["strong", 0] },
     strike: { parseDOM: [{ tag: "s" }, { tag: "del" }], toDOM: () => ["s", 0] },

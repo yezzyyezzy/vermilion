@@ -94,6 +94,13 @@ a { cursor: text; }
 .mark.delete { text-decoration: line-through var(--mark) 1.5px; }
 .mark.active { background: var(--mark-strong); }
 
+/* 看不见的字符，标出编号。自成一段，不让它打乱后面文字的顺序 */
+.odd { unicode-bidi: isolate; }
+.odd::before { content: attr(data-code); padding: 0 .3em; border-radius: 3px; background: var(--mark); color: var(--card); font: 11px/1.4 var(--mono); user-select: none; -webkit-user-select: none; }
+/* 源码里有、排版后不显示的行 */
+.unseen { margin: 0 0 1em; padding: 8px 12px; border: 1px dashed var(--mark); border-radius: 8px; color: var(--muted); font: 12px/18px var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; cursor: default; user-select: none; -webkit-user-select: none; }
+.unseen b { display: block; font: 12px/18px var(--sans); }
+
 /* 流程图：画好后只看图，源码缩在左上角不占地方；光标进到源码里或点了「源码」才展开 */
 .diagram { position: relative; margin: 0 0 1.2em; }
 .diagram pre { margin: 0; }

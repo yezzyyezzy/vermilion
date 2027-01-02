@@ -24,8 +24,9 @@ iconutil -c icns Resources/AppIcon.iconset -o "$next/Contents/Resources/AppIcon.
 cp Resources/Info.plist "$next/Contents/Info.plist"
 
 plutil -lint "$next/Contents/Info.plist"
-codesign --force --sign - "$next/Contents/Helpers/vermilion"
-codesign --force --sign - "$next"
+# 开启 Hardened Runtime：别的程序不能往里面注入代码，借用它的文件夹权限。
+codesign --force --options runtime --sign - "$next/Contents/Helpers/vermilion"
+codesign --force --options runtime --sign - "$next"
 codesign --verify --deep --strict "$next"
 
 # 旧版还开着就先关掉，不然系统会继续用旧的。批注是随写随存的，不会丢。

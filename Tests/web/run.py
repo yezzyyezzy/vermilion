@@ -265,7 +265,7 @@ def test_line_numbers():
     assert app.js("return document.querySelectorAll('em .cjk, em.cjk, .cjk em').length") == 1
     app.until(lambda: app.js("return document.querySelector('.image img')?.naturalWidth") == 40, "本地图片")
     texts = app.js("return [...document.querySelectorAll('.placeholder')].map(p => p.textContent)")
-    assert texts == ["网络图片：外面 加载", "图片打不开：没有"], texts
+    assert texts == ["网络图片：外面（example.com） 加载", "图片打不开：没有"], texts
     assert app.js("return document.querySelector('td.right') !== null")
     app.shot("5-杂项")
 
@@ -1023,7 +1023,7 @@ def test_code():
     assert app.js("return [...document.querySelectorAll('.line')].map(l => l.textContent).join('\\n')") == CODE
     app.x("mousemove", 5, 5); app.shot("30-代码")
     # 跨行的字符串两行都要上色
-    assert app.js("return [...document.querySelectorAll('.line')][5].querySelector('.hljs-string') !== null")
+    app.until(lambda: app.js("return [...document.querySelectorAll('.line')][5].querySelector('.hljs-string') !== null"), "上色")
     app.drag("json.load(f)")
     assert app.js("return [...document.querySelectorAll('#tools > button')].filter(b => b.offsetWidth).map(b => b.textContent.trim() || b.dataset.kind)") == ["替换", "删除", "comment"]
     app.note("check errors"); app.click("#composer .save")
@@ -1043,7 +1043,7 @@ def test_code():
     app.until(lambda: open(path).read() == want, "存盘"); app.pump(.4)
     got = {i["annotation"]["body"]: i["annotation"] for i in app.draft()["items"]}
     assert got["atomic"]["startLine"] == 13, "批注没跟着往下走"
-    assert app.js("return [...document.querySelectorAll('.line')][8].querySelector('.hljs-comment')?.textContent.trim()") == "# <done>", "新打的字没上色"
+    app.until(lambda: app.js("return [...document.querySelectorAll('.line')][8].querySelector('.hljs-comment')?.textContent.trim()") == "# <done>", "新打的字上色")
     # 点完成，看着对方改
     app.send({"finish": "changes_requested", "comment": ""}); out = cli.communicate(timeout=5)[0]
     assert "第 13–14 行 · 意见" in out, out
@@ -1064,7 +1064,7 @@ def test_json_and_yaml():
     app = App(); app.start(session, path)
     app.x("mousemove", 5, 5); app.shot("33-JSON")
     assert app.js("return document.documentElement.scrollWidth <= innerWidth")
-    assert app.js("return document.querySelector('.hljs-attr').textContent") == '"name"'
+    app.until(lambda: app.js("return document.querySelector('.hljs-attr')?.textContent") == '"name"', "上色")
     app.drag('"count": 3'); app.note("why 3"); app.click("#composer .save")
     assert app.draft()["items"][0]["annotation"]["startLine"] == 3
     assert open(path).read() == data and not app.errors, app.errors
@@ -1107,6 +1107,88 @@ def test_big_code():
     app.until(lambda: open(path).read() != text, "存盘")
     print("%d KB、12000 行代码：打开 %.1f 秒，打一个字 %.2f 秒，连打十个字 %.2f 秒" % (len(text.encode()) // 1024, opened, edited, burst))
     assert opened < 10 and edited < 1 and not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
+def test_slow_highlight():
+    """上色算得太久就不上色，正文照常能用；别的代码不受影响。"""
+    text = "x = 1\n" + "a." * 80000 + "\n"
+    path, cli, session = begin("slow.ini", text)
+    began = time.time(); app = App(); app.start(session, path); opened = time.time() - began
+    app.pump(3)
+    began = time.time(); app.js("return 1"); assert time.time() - began < .5, "页面还卡着"
+    a = app.rect("x = 1"); app.x("mousemove", int(a[2]) - 2, int(a[3])); app.x("click", 1); app.x("key", "End"); app.type("2")
+    app.until(lambda: open(path).read() == text.replace("x = 1", "x = 12"), "存盘")
+    print("160 KB 的一行：打开 %.1f 秒" % opened)
+    assert opened < 5 and not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+    path, cli, session = begin("mixed.md", "# 标题\n\n```ini\n" + "a." * 24000 + "\n```\n\n```js\nconst a = 1;\n```\n")
+    app = App(); app.start(session, path)
+    app.until(lambda: app.js("return [...document.querySelectorAll('.hljs-keyword')].map(k => k.textContent)") == ["const"], "后面的代码上色")
+    app.close(); cli.terminate(); cli.wait()
+
+
+def test_failed_load():
+    """新的一份排不了版时，正文清空、不能改，不会把上一份存进来；之后还能照常打开。"""
+    path, cli, session = begin("first.md", "第一份的内容\n")
+    app = App(); app.start(session, path)
+    app.js("try { vermilion.load(JSON.stringify({ docId: '/second.md', generation: 999, mode: 'review', markdown: null, isLive: false, isApproved: false })) } catch { return 1 }")
+    app.pump(.2); before = len(app.log)
+    app.x("mousemove", 400, 60); app.x("click", 1); app.type("zzz"); app.pump(1.2)
+    assert app.js("return document.getElementById('doc').innerText.trim()") == ""
+    assert "排不了版" in app.js("return document.getElementById('news').textContent")
+    assert not [m for m in app.log[before:] if m["type"] == "edited"]
+    assert open(path).read() == "第一份的内容\n"
+    app.send({"open": session}); app.pump(.4)
+    a = app.rect("第一份的内容"); app.x("mousemove", int(a[2]) - 2, int(a[3])); app.x("click", 1); app.x("key", "End"); app.type("z")
+    app.until(lambda: open(path).read() == "第一份的内容z\n", "存盘")
+    assert not app.errors, app.errors
+    app.close(); cli.terminate(); cli.wait()
+
+
+HIDDEN = """# 标题
+
+第一段 [官网](https://example.com/page "说明") 完
+
+[//]: # (备注一)
+
+第二段 a\u200bb
+
+```js title=x
+const s = "\u202e abc";
+```
+
+| 甲 | 乙 |
+|---|---|
+| 1 | 2 | 3 |
+
+最后一段 ![图](https://example.com/x.png)
+"""
+
+
+def test_visible():
+    """文件里有、排版后看不到的内容都标出来，不影响批注的位置，也不写进文件。"""
+    path, cli, session = begin("hidden.md", HIDDEN)
+    app = App(); app.start(session, path)
+    notes = lambda: app.js("return [...document.querySelectorAll('.unseen')].map(u => [...u.querySelectorAll('div')].map(d => d.textContent))")
+    assert notes() == [["第 5 行：[//]: # (备注一)"], ["第 15 行：| 1 | 2 | 3 |"]], notes()
+    assert app.js("return [...document.querySelectorAll('.odd')].map(o => o.dataset.code)") == ["U+200B", "U+202E"]
+    assert app.js("return document.querySelector('#doc a').title") == "说明\nhttps://example.com/page\n按住 ⌘ 点按打开"
+    assert app.js("return document.querySelector('pre[data-lang]').dataset.lang") == "JavaScript title=x"
+    app.until(lambda: app.js("return document.querySelector('.hljs-keyword')?.textContent") == "const", "上色")
+    assert app.js("return document.querySelectorAll('.odd').length") == 2
+    app.shot("36-看不到的内容")
+    app.drag("最后一段"); app.note("x"); app.click("#composer .save")
+    assert app.draft()["items"][0]["annotation"]["startLine"] == 17
+    a = app.rect("第二段"); app.x("mousemove", int(a[0]) + 1, int(a[1])); app.x("click", 1); app.x("key", "Home"); app.type("Z")
+    app.until(lambda: open(path).read() == HIDDEN.replace("第二段", "Z第二段"), "存盘")
+    assert len(notes()) == 2
+    # 没加载过的网络图片，复制时只带文字
+    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD); clipboard.set_text("旧", -1)
+    app.x("key", "ctrl+a"); app.x("key", "ctrl+c"); app.pump(.3)
+    html = clipboard.wait_for_contents(Gdk.Atom.intern("text/html", False)).get_data().decode()
+    assert "<img" not in html and "[图片：图]" in html and "备注一" not in html, html
+    assert not app.errors, app.errors
     app.close(); cli.terminate(); cli.wait()
 
 
